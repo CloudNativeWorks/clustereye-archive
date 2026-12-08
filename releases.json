@@ -4,9 +4,21 @@
     "repo": "CloudNativeWorks/clustereye-agent",
     "releases": [
       {
+        "version": "v2.1.27",
+        "date": "2026-12-08",
+        "latest": true,
+        "assets": [
+          {
+            "name": "clustereye-agent-linux-amd64",
+            "arch": "x86_64",
+            "hasSha256": true
+          }
+        ]
+      },
+      {
         "version": "v2.1.26",
         "date": "2026-11-12",
-        "latest": true,
+        "latest": false,
         "assets": [
           {
             "name": "clustereye-agent-linux-amd64",
@@ -24,23 +36,6 @@
             "name": "clustereye-agent-linux-amd64",
             "arch": "x86_64",
             "hasSha256": true
-          }
-        ]
-      },
-      {
-        "version": "v2.1.24",
-        "date": "2026-10-30",
-        "latest": false,
-        "assets": [
-          {
-            "name": "clustereye-agent-linux-amd64",
-            "arch": "x86_64",
-            "hasSha256": true
-          },
-          {
-            "name": "config.yaml",
-            "arch": "Example Config",
-            "hasSha256": false
           }
         ]
       }
