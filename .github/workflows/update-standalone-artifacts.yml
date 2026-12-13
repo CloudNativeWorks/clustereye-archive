@@ -104,7 +104,7 @@ jobs:
           ls -la "$DEST"
 
       - name: Prune old versions (keep Pages artifact under 1GB)
-        run: bash scripts/prune-old-versions.sh 3
+        run: bash scripts/prune-old-versions.sh 2
 
       - name: Commit and push changes
         run: |

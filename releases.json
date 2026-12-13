@@ -26,18 +26,6 @@
             "hasSha256": true
           }
         ]
-      },
-      {
-        "version": "v2.1.26",
-        "date": "2026-11-12",
-        "latest": false,
-        "assets": [
-          {
-            "name": "clustereye-agent-linux-amd64",
-            "arch": "x86_64",
-            "hasSha256": true
-          }
-        ]
       }
     ]
   },

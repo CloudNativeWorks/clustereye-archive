@@ -164,7 +164,7 @@ jobs:
       - name: Prune old versions and regenerate index
         # Keeps the newest 5 agent versions + cleans the stable channel so the
         # Pages artifact stays small and deploys fast. Regenerates index.html.
-        run: bash scripts/prune-old-versions.sh 3
+        run: bash scripts/prune-old-versions.sh 2
 
       - name: Commit and push changes
         run: |

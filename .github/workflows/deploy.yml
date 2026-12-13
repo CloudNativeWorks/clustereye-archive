@@ -45,6 +45,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    # actions: write lets the job delete an earlier attempt's artifact (below).
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,6 +94,19 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
         
+      # Artifacts belong to the run, not the attempt: a re-run would upload a
+      # second "github-pages" and deploy-pages refuses a run that has more than
+      # one ("Multiple artifacts named github-pages"). Drop earlier attempts'.
+      - name: Drop earlier attempts' Pages artifact
+        if: ${{ github.run_attempt > 1 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name == "github-pages") | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+            echo "deleted artifact $id"
+          done
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -97,11 +116,15 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          # The site is ~700 MB; Pages' file sync has taken over the default
+          # 10 minutes ("Timeout reached, aborting!" while syncing_files).
+          timeout: 1800000
 
   # Artifacts count against the org's Actions storage for as long as they are
   # kept (GB-hours). Once the run is done with them, drop them right away
   # instead of letting them sit out their retention period. A failed run keeps
-  # them so "Re-run failed jobs" still works.
+  # them; a re-run drops the old Pages artifact before uploading its own.
   cleanup-artifacts:
     needs: [deploy]
     if: ${{ !failure() && !cancelled() }}
