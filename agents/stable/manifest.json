@@ -1,20 +1,20 @@
 {
-  "version": "2.1.31",
+  "version": "2.1.32",
   "channel": "stable",
   "packages": [
     {
       "platform": "windows",
       "arch": "amd64",
-      "url": "https://archive.clustereye.com/agents/windows/mssql/stable/ClusterEyeAgent-2.1.31-win-x64.zip",
-      "sha256": "20dc3f68418c5079530f0c9bfd075a9395cfdeb49f8a5a4bf63d46a2d4806f84",
-      "filename": "ClusterEyeAgent-2.1.31-win-x64.zip"
+      "url": "https://archive.clustereye.com/agents/windows/mssql/stable/ClusterEyeAgent-2.1.32-win-x64.zip",
+      "sha256": "27c320b3f15ea6502bea06641e870ddc396f5aeaf191cd3d1042534b667db40e",
+      "filename": "ClusterEyeAgent-2.1.32-win-x64.zip"
     },
     {
       "platform": "linux",
       "arch": "amd64",
-      "url": "https://archive.clustereye.com/agents/linux/stable/ClusterEyeAgent-2.1.31-linux-amd64.tar.gz",
-      "sha256": "ad657e4ab6edb3b87cdaafbf8adef3f0848057213a7315da1b730fa527fd46d6",
-      "filename": "ClusterEyeAgent-2.1.31-linux-amd64.tar.gz"
+      "url": "https://archive.clustereye.com/agents/linux/stable/ClusterEyeAgent-2.1.32-linux-amd64.tar.gz",
+      "sha256": "55f808ffc794adcebf924d9010f02ab1439d492feb2eda4f67e5f1bdbf92ff81",
+      "filename": "ClusterEyeAgent-2.1.32-linux-amd64.tar.gz"
     }
   ]
 }

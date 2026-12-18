@@ -4,8 +4,8 @@
     "repo": "CloudNativeWorks/clustereye-agent",
     "releases": [
       {
-        "version": "v2.1.31",
-        "date": "2026-12-13",
+        "version": "v2.1.32",
+        "date": "2026-12-18",
         "latest": true,
         "assets": [
           {
@@ -16,8 +16,8 @@
         ]
       },
       {
-        "version": "v2.1.28",
-        "date": "2026-12-11",
+        "version": "v2.1.31",
+        "date": "2026-12-13",
         "latest": false,
         "assets": [
           {
