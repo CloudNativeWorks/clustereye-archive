@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # backup.sh — Back up the ClusterEye database before an upgrade.
-# Needs common.sh, secrets.sh, download.sh, progress.sh and rollback.sh. Call it with the
+# Needs common.sh, secrets.sh, download.sh, verify.sh, progress.sh and rollback.sh. Call it with the
 # upgrade lock held.
 #
 # A backup holds every table, but only the definition of those in
@@ -34,6 +34,7 @@ readonly BACKUP_DIR="${CE_UPGRADE_DIR}/backups"
 readonly BACKUP_EXCLUDE_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup-exclude.txt"
 readonly BACKUP_KEEP=2   # and the first of the series, see rollback.sh: at most one more
 readonly BACKUP_RESERVE=$((1024 * 1024 * 1024))   # disk space a backup leaves free
+readonly BACKUP_LIMIT=$((3 * 60 * 60))   # seconds, for a run that nobody watches
 # The API uses this database whatever DB_NAME says (its InitDatabase). The rest
 # notices a server that is gone: 10 s to connect, about 60 s later on.
 readonly BACKUP_CONNINFO="dbname=clustereye connect_timeout=10 keepalives_idle=30 keepalives_interval=10 keepalives_count=3"
@@ -250,6 +251,8 @@ backup::_create() {
   partial="${final}.partial"
   work=$(mktemp -d) || { log::err "Could not create a temporary directory"; return 1; }
 
+  BACKUP_END=""
+  if [[ "${CE_UNATTENDED:-}" == 1 ]]; then BACKUP_END=$(( $(verify::_now) + $(verify::_limit CE_BACKUP_LIMIT "$BACKUP_LIMIT") )); fi
   log::info "Backing up the database to ${final}"
   last=$(rollback::last_backup)   # later the new one is the last
   rollback::series_over || first=$(rollback::first_backup)
@@ -274,18 +277,27 @@ backup::_create() {
   log::info "To restore it, use the tools of that version: BIN=${BACKUP_BIN}"
 }
 
+# True at the end of the time for a backup, with a message.
+backup::_too_long() {
+  [[ -n "$BACKUP_END" ]] && (( $(verify::_now) >= BACKUP_END )) || return 1
+  log::err "The backup was stopped: it took longer than $((BACKUP_LIMIT / 3600)) hours, the limit for an upgrade from the UI. Start the upgrade on the server instead, where there is no limit, or make a backup of your own"
+}
+
 # Gives the backup its name once it is on disk, so that it is whole also after a
 # power failure. Flushing can take long, so it runs in the background.
 backup::_store() { # <partial file> <final file>
-  local job
+  local job late=0
   if [[ -z "$BACKUP_SIGNAL" ]]; then
     sync -- "$1" 2>/dev/null &
     job=$!
-    while [[ -z "$BACKUP_SIGNAL" ]] && job_runs "$job"; do sleep 0.2 || true; done
+    while [[ -z "$BACKUP_SIGNAL" ]] && job_runs "$job"; do
+      if backup::_too_long; then late=1; break; fi
+      sleep 0.2 || true
+    done
     # Not waited for after a signal: the kernel may not let go of it yet.
     if job_runs "$job"; then disown "$job"; kill -KILL "$job" 2>/dev/null || true; fi
   fi
-  [[ -z "$BACKUP_SIGNAL" ]] || return 1
+  [[ -z "$BACKUP_SIGNAL" && $late == 0 ]] || return 1
   wait "$job" && mv -fT "$1" "$2" || { log::err "Could not store $2"; return 1; }
 }
 
@@ -293,7 +305,7 @@ backup::_store() { # <partial file> <final file>
 # user holds no descriptor of the backup, through which it could change it
 # later, and cannot fill the disk.
 backup::_dump() { # <work dir> <partial file>
-  local work="$1" partial="$2" t writer reader rc=0 reader_rc=0 held=0 full=0 size next=$((SECONDS + 10)) reader_gone="" i
+  local work="$1" partial="$2" t writer reader rc=0 reader_rc=0 held=0 full=0 late=0 size next=$((SECONDS + 10)) reader_gone="" i
   local max=$((BACKUP_FREE - BACKUP_RESERVE)) args=(-Fc --lock-wait-timeout=60s --no-password)
   for t in "${BACKUP_EXCLUDE[@]}"; do args+=("--exclude-table-data=public.$t"); done
   { mkfifo -m 0600 "$work/pipe" && (umask 077; : > "$partial"); } 2>/dev/null \
@@ -308,6 +320,7 @@ backup::_dump() { # <work dir> <partial file>
 
   while [[ -z "$BACKUP_SIGNAL" ]] && job_runs "$writer"; do
     sleep 0.5 || true
+    if backup::_too_long; then late=1; break; fi
     # Without a reader (disk full, or too much data) pg_dump ends by itself.
     if ! job_runs "$reader"; then
       reader_gone="${reader_gone:-$SECONDS}"
@@ -332,7 +345,7 @@ backup::_dump() { # <work dir> <partial file>
   if job_runs "$reader"; then held=1; kill -KILL "$reader" 2>/dev/null || true; fi
   wait "$reader" 2>/dev/null || reader_rc=$?
 
-  [[ -z "$BACKUP_SIGNAL" ]] || return 1
+  [[ -z "$BACKUP_SIGNAL" && $late == 0 ]] || return 1
   size=$(stat -c %s "$partial") || return 1
   if [[ $full == 1 ]]; then
     log::err "Not enough free space on ${BACKUP_MOUNT}: the backup was stopped with $(backup::_size "$BACKUP_FREE" down) free, to keep $(backup::_size "$BACKUP_RESERVE")"

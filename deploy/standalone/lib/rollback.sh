@@ -158,6 +158,7 @@ rollback::begin() {
     printf 'from_api=%s\nfrom_ui=%s\n' "${CE_FROM_API_VERSION:-}" "${CE_FROM_UI_VERSION:-}"
     printf 'backup=%s\n' "${CE_BACKUP_PATH:-}"
     printf 'nginx_id=%s\nnginx_sum=%s\n' "${CE_NGINX_ID:-}" "${NGINX_SUM:-}"
+    printf 'run_id=%s\n' "${CE_RUN_ID:-}"
   } > "$tmp" && sync -- "$tmp" && mv -fT "$tmp" "$ROLLBACK_FLAG" && sync -- "$CE_UPGRADE_DIR" \
     || die "Could not write $ROLLBACK_FLAG"
 }
@@ -182,7 +183,8 @@ rollback::finish() {
 rollback::restore() {
   local reason="${1:-}" components api ui bad=0 skip="" down="" file start=0 stopped=0 i message want
   # For status.json; the flag also has them after a power failure.
-  local CE_API_VERSION CE_UI_VERSION CE_FROM_API_VERSION CE_FROM_UI_VERSION CE_BACKUP_PATH
+  local CE_API_VERSION CE_UI_VERSION CE_FROM_API_VERSION CE_FROM_UI_VERSION CE_BACKUP_PATH CE_RUN_ID
+  CE_RUN_ID=$(rollback::_value "$ROLLBACK_FLAG" run_id)
   CE_API_VERSION=$(rollback::_value "$ROLLBACK_FLAG" api)
   CE_UI_VERSION=$(rollback::_value "$ROLLBACK_FLAG" ui)
   CE_FROM_API_VERSION=$(rollback::_value "$ROLLBACK_FLAG" from_api)
@@ -200,7 +202,8 @@ rollback::restore() {
   fi
 
   # What is left of the new version, to make room.
-  rm -rf -- "${CE_UPGRADE_DIR}/package" "${BINARY_DEST}.new" "${FRONTEND_DEST}.new"
+  rollback::drop_package_files
+  rm -rf -- "${BINARY_DEST}.new" "${FRONTEND_DEST}.new"
 
   # The old version is measured by what it served before the upgrade.
   api=$(rollback::_value "$ROLLBACK_DIR/served" api)
@@ -343,6 +346,10 @@ rollback::_end_sessions() {
   done
 }
 
+# Removes the large files of the package. Its scripts stay as long as in-progress is
+# there: after a power failure the server recovers with them.
+rollback::drop_package_files() { rm -rf -- "${CE_UPGRADE_DIR}/package/api" "${CE_UPGRADE_DIR}/package/ui"; }
+
 # Whether the API still runs without a restart and with its port closed, after a
 # verify::upgrade that set VERIFY_STARTING.
 rollback::_still_starting() {
@@ -400,7 +407,9 @@ rollback::clean() {
 # <files_back>: 1 when all files are the previous ones and only the check failed.
 # Uses CE_BACKUP_PATH of the caller, and CE_RECOVER_COMMAND of upgrade.sh.
 rollback::_explain_failure() {
-  local backup="${CE_BACKUP_PATH:-}"
+  local backup="${CE_BACKUP_PATH:-}" command="${CE_RECOVER_COMMAND:-sudo ./upgrade.sh --recover}"
+  # The scripts of a run from the UI are gone when it has ended, but not this copy.
+  if [[ "${CE_UNATTENDED:-}" == 1 && -f "${CE_UPGRADE_DIR}/package/upgrade.sh" ]]; then command="sudo bash ${CE_UPGRADE_DIR}/package/upgrade.sh --recover"; fi
   progress::set failed "The previous version could not be put back. ClusterEye may be down; see the upgrade's output. Files of the previous version: $ROLLBACK_DIR" 4
   log::err "The previous version could not be put back. ClusterEye may be down."
   log::err "The previous version's files are in: $ROLLBACK_DIR"
@@ -411,7 +420,7 @@ rollback::_explain_failure() {
   log::err "       journalctl -u clustereye-api -n 100"
   log::err "       nginx -t"
   log::err "  2. Correct it and put the previous version back. This starts no upgrade:"
-  log::err "       ${CE_RECOVER_COMMAND:-sudo ./upgrade.sh --recover}"
+  log::err "       $command"
   if [[ "$1" == 1 ]]; then
     log::err "  3. The files of the previous version are all in place. To install a newer version over them instead:"
     log::err "       rm $ROLLBACK_FLAG"

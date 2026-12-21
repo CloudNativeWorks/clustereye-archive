@@ -1,0 +1,24 @@
+[Unit]
+Description=ClusterEye upgrade from the UI
+# Never after clustereye-api or nginx: at a shutdown systemd would then stop them only
+# when this has ended, while the upgrade script waits for "systemctl stop".
+After=clustereye-upgrade-recover.service postgresql.service
+# The helper exits with 0 also after an upgrade that was refused or went back. This
+# is for a helper that was killed, and its upgrade script with it.
+OnFailure=clustereye-upgrade-recover.service
+# With a limit, a request that cannot be removed would end the path unit for good.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# An API without this subcommand would start as a server, as root.
+ExecStartPre=/usr/bin/grep -qaF clustereye-upgrade-helper/1 /usr/local/bin/clustereye-api
+# Instead of After=: at boot, waits until both have had their start.
+ExecStartPre=/bin/sh -c 'while systemctl list-jobs --no-legend clustereye-api.service nginx.service | grep -qw start; do sleep 1; done'
+ExecStart=/usr/local/bin/clustereye-api upgrade-helper
+# The path unit starts this again at once while there is a request.
+ExecStopPost=/bin/sh -c '[ ! -e /var/lib/clustereye/upgrade/request.json ] || sleep 10'
+TimeoutStartSec=infinity
+# The upgrade script puts the previous version back when it is stopped.
+TimeoutStopSec=45min
+KillMode=mixed

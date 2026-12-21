@@ -1,0 +1,33 @@
+[Unit]
+Description=Finish or undo a ClusterEye upgrade that was cut off
+# Runs at boot, and when clustereye-upgrade.service fails. The first is there during
+# every upgrade, the second as soon as one was started in the UI.
+ConditionPathExists=|/var/lib/clustereye-upgrade/in-progress
+ConditionPathExists=|/var/lib/clustereye-upgrade/helper.json
+# Never after clustereye-api, nginx or multi-user.target, for the reason in
+# clustereye-upgrade.service.
+After=network-online.target postgresql.service
+# This never starts itself again. With a limit, requests that make the helper fail
+# could use it up, and the recovery would be missing when it is needed.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Instead of After=: at boot, waits until both have had their start. It starts neither
+# itself: after a killed helper, a half-replaced API can be there.
+ExecStartPre=/bin/sh -c 'while systemctl list-jobs --no-legend clustereye-api.service nginx.service | grep -qw start; do sleep 1; done'
+# Through bash: the file is not executable, and /var can be mounted noexec.
+ExecStart=/bin/sh -c 'cd /var/lib/clustereye-upgrade && [ -e in-progress ] && [ -e package/upgrade.sh ] || exit 0; exec /bin/bash /var/lib/clustereye-upgrade/package/upgrade.sh --recover'
+# 3: the previous version runs again.
+SuccessExitStatus=3
+# However that ended: without a request the helper only records that its run was cut
+# off, and new upgrades are possible again. A request is for clustereye-upgrade.service.
+ExecStopPost=/bin/sh -c '[ -e /var/lib/clustereye/upgrade/request.json ] || ! grep -qaF clustereye-upgrade-helper/1 /usr/local/bin/clustereye-api || exec /usr/local/bin/clustereye-api upgrade-helper'
+TimeoutStartSec=infinity
+# It can be stopped at any point; the next boot continues. The time is for a request
+# that comes just before ExecStopPost: the helper then runs a whole upgrade there.
+TimeoutStopSec=45min
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

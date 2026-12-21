@@ -36,7 +36,7 @@ cp -R "$SRC" "$T/install-src"
 fresh() { # a server without ClusterEye
   systemctl stop clustereye-api; systemctl stop nginx
   rm -rf /etc/clustereye /var/lib/clustereye /var/lib/clustereye-upgrade /etc/nginx/clustereye /etc/nginx/conf.d/clustereye.conf* \
-    /usr/share/clustereye /usr/local/bin/clustereye-api /etc/systemd/system/clustereye-api.service
+    /usr/share/clustereye /usr/local/bin/clustereye-api /etc/systemd/system/clustereye-api.service /etc/systemd/system/clustereye-upgrade*
   rm -f /run/ce-test/api-behaviour*
 }
 complete() { [[ $RC == 0 && "$OUT" == *"Installation Complete"* && "$(marker)" == "api=1.6.82 ui=1.6.91 " ]]; }
@@ -45,9 +45,10 @@ incomplete() { [[ $RC == 1 && "$OUT" != *"Installation Complete"* && "$OUT" == *
 fresh; install_run; complete && [[ "$OUT" == *"All health checks passed"* ]]; check "a new server: complete, versions recorded" $?
 install_run; complete; check "a second run as well" $?
 [[ ! -e $U/status.json ]]; check "no status.json: that is for upgrades" $?
+[[ "$(cat $U/helper-version)" == 1 && -f /etc/systemd/system/clustereye-upgrade.path && "$(stat -c '%U %a' /var/lib/clustereye/upgrade /usr/share/clustereye/upgrade-status)" == $'clustereye 700\nroot 755' ]]; check "the upgrade helper is installed" $?
 
 fresh; api_behaviour crash; install_run
-incomplete "the API keeps crashing"; check "API in a restart loop: not complete, exit 1, no versions recorded" $?
+incomplete "the API keeps crashing" && [[ ! -e $U/helper-version ]]; check "API in a restart loop: not complete, exit 1, no versions recorded, no helper" $?
 [[ "$OUT" == *"systemctl status clustereye-api"* && "$OUT" == *"journalctl -u clustereye-api"* && "$OUT" == *"same command again"* ]]; check "with the commands to look at it" $?
 key=$(grep ENCRYPTION_KEY /etc/clustereye/secrets.env); api_behaviour ok; install_run
 complete && [[ -n "$key" && "$(grep ENCRYPTION_KEY /etc/clustereye/secrets.env)" == "$key" ]]; check "after the correction the same command completes it, with the same keys" $?

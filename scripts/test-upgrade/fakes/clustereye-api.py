@@ -37,7 +37,12 @@ import time
 
 VERSION = "@VERSION@"
 # The release build leaves this stamp in the binary: buildinfo.Version=@VERSION@
+# So does one that has the subcommand upgrade-helper: clustereye-upgrade-helper/1
 CTL = "/run/ce-test/"
+if sys.argv[1:] == ["upgrade-helper"]:  # started without a request
+    with open(CTL + "helper-runs", "a") as f:
+        f.write("run\n")
+    sys.exit(0)
 PHASE = "/var/lib/clustereye/startup-phase"
 
 

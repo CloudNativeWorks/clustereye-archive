@@ -1,0 +1,8 @@
+[Unit]
+Description=Upgrade requested in the ClusterEye UI
+
+[Path]
+PathExists=/var/lib/clustereye/upgrade/request.json
+
+[Install]
+WantedBy=multi-user.target

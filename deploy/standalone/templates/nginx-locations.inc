@@ -131,6 +131,18 @@ location = /config.js {
     try_files $uri =404;
 }
 
+# Progress of an upgrade from the UI, also while the API is down. The name is
+# the unguessable id of the run (lib/progress.sh); everything else is 404.
+location ^~ /upgrade-status/ {
+    root /usr/share/clustereye;
+    location ~ "^/upgrade-status/[0-9a-f]{32}\.json$" {
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/clustereye/nginx-security-headers.inc;
+        try_files $uri =404;
+    }
+    return 404;
+}
+
 location = /index.html {
     add_header Cache-Control "no-cache, no-store, must-revalidate" always;
     include /etc/nginx/clustereye/nginx-security-headers.inc;

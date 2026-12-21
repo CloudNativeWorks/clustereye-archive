@@ -7,7 +7,7 @@ field() { PYTHONUTF8=1 python3 -c 'import json,sys; print(json.load(open(sys.arg
 run lib progress::set verify
 [[ $RC == 0 && -z "$OUT" && "$(stat -c '%U %a' "$F")" == "root 644" ]]; check "status.json written, readable by the API" $?
 run python3 -c 'import json; print(",".join(json.load(open("'"$F"'"))))'
-[[ "$OUT" == format,phase,exit_code,message,api_version,ui_version,from_api_version,from_ui_version,started_at,updated_at,backup_path ]]
+[[ "$OUT" == format,phase,exit_code,message,api_version,ui_version,from_api_version,from_ui_version,started_at,updated_at,backup_path,run_id ]]
 check "exactly the agreed fields" $?
 msg=$'quote " back\\slash\ttab\nline \e[31m ğ'
 steps() {
@@ -62,5 +62,33 @@ done
 left check; mv $F $F.done; sed -i 's/"check"/"done"/' $F.done; : > $F; installed 1.6.82 1.6.91; lib progress::settle
 [[ "$(field phase) $(field from_api_version)" == "done 1.6.81" && ! -e $F.done ]]; check "settle: an empty file, the versions are in the prepared copy" $?
 : > $F; run lib progress::settle; [[ $RC == 0 && ! -e $F && "$OUT" == *"not known how the last upgrade ended"* ]]; check "settle: an empty file and nothing else: says that it does not know" $?
-rm -rf /var/lib/clustereye-upgrade
+CE_RUN_ID=$(printf 'a%.0s' {1..32}) lib progress::set check; installed 1.6.81 1.6.90; lib progress::settle; [[ "$(field phase) $(field run_id)" == "failed $(printf 'a%.0s' {1..32})" ]]; check "settle: keeps the run's id" $?
+
+# ── The file that nginx serves ──
+P=/usr/share/clustereye/upgrade-status; ID=0123456789abcdef0123456789abcdef
+rm -rf /usr/share/clustereye; mkdir -p /usr/share/clustereye
+lib progress::set check; lib progress::prepare_done; [[ ! -e $P && "$(field run_id)" == "" ]]; check "no run id: no public file, run_id is empty" $?
+export CE_RUN_ID=$ID
+CE_API_VERSION=1.6.82 CE_BACKUP_PATH=/secret run lib progress::set rolling_back "The reason"
+[[ $RC == 0 && -z "$OUT" && "$(field run_id)" == $ID && "$(ls -A $P)" == $ID.json && "$(stat -c '%U:%G %a' $P $P/$ID.json)" == $'root:root 755\nroot:root 644' ]]; check "with one: run_id, and one public file" $?
+public() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(d), d["format"], d["phase"], d["exit_code"], d["updated_at"])' $P/$ID.json; }
+run public; [[ "$OUT" == "format,phase,exit_code,updated_at 1 rolling_back None $(field updated_at)" ]]; check "exactly four fields" $?
+lib progress::set failed x 4; run public; [[ "$OUT" == *" 1 failed 4 "* ]]; check "with the exit code at the end" $?
+lib progress::prepare_done; [[ "$(ls -A $P)" == $ID.json ]] && public | grep -q failed; check "the prepared end is not public" $?
+lib progress::done; run public; [[ "$OUT" == *" 1 done 0 "* && "$(field phase)" == "done" ]]; check "done" $?
+for bad in ../../../../tmp/x "${ID}a" "${ID^^}" "$ID/x" ''; do CE_RUN_ID=$bad lib progress::set check; done
+OUT=$(ls -A $P /tmp); [[ "$(ls -A $P)" == $ID.json && ! -e /tmp/x.json ]]; check "another form of id: no public file" $?
+for a in 25 23; do touch -d "$a hours ago" $P/$(printf "%032d" $a).json; done; touch -d '2 days ago' $P/$ID.json.tmp; echo x > $F.done
+run lib progress::begin; OUT+=$(ls -A $P); [[ $RC == 0 && "$(ls -A $P)" == "$(printf "%032d" 23).json"$'\n'$ID.json && ! -e $F && ! -e $F.done ]]; check "a run begins: status.json and public files older than a day are removed" $?
+rm -rf $P; run lib progress::begin; [[ $RC == 0 && -z "$OUT" ]]; check "also without the folder" $?
+unset CE_RUN_ID
+
+# ── A full disk ──
+D=/dev/shm/ce; rm -rf $D; mkdir $D   # a small file system of its own
+put() { run lib progress::_put $D/s.json sync "$1"; }
+put '{"phase":"verify","long":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}'; head -c 200M /dev/zero > $D/fill 2> /dev/null
+! echo x > $D/new 2> /dev/null; full=$?; put '{"phase":"failed"}'
+[[ $full == 0 && $RC == 0 && "$(python3 -c 'import json; print(json.load(open("/dev/shm/ce/s.json"))["phase"])')" == failed && ! -e $D/s.json.tmp ]]; check "no space for a new file: the old one is written over" $?
+rm $D/s.json; head -c 200M /dev/zero > $D/fill2 2> /dev/null; put x; [[ $RC == 1 ]]; check "nothing there to write over: fails" $?
+rm -rf /dev/shm/ce /var/lib/clustereye-upgrade
 finish

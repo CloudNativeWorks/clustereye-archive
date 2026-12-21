@@ -113,7 +113,7 @@ every crash stays
 # The same kills, and then only --recover: it does that part, and no upgrade.
 recover_every() {
   local n=0 bad=0 last want rc seen="" old p
-  while (( ++n <= 100 )); do
+  while (( ++n <= 200 )); do
     fresh; killed $n; [[ $RC == 137 ]] || break
     last="step $n ($(tail -n 1 "$T/calls.log"))"; want=$(expected ok stays); [[ "$seen" == *" $want"* ]] || seen+=" $want"
     case $want in restore) rc=3 old=1 p=rolled_back ;; upgrade) rc=0 old=1 p=failed ;; *) rc=0 old=0 p="done" ;; esac

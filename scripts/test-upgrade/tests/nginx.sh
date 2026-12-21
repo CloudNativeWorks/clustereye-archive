@@ -150,6 +150,25 @@ install_old 1.6.81 1.6.90; run bash /root/pkg-names/upgrade.sh --no-backup
 install_old 1.6.81 1.6.90; echo 'server { listen 8444; include /etc/clustereye/nginx-loc*.inc; }' > $other; systemctl reload nginx; run bash /root/pkg-names/upgrade.sh --no-backup
 /usr/sbin/nginx -t 2> /dev/null; ok=$?; rm -f $other; [[ $RC == 0 && $ok == 0 && -e /etc/clustereye/nginx-locations.inc && -e /etc/clustereye/nginx-security-headers.inc && "$OUT" == *"nginx still uses"* && "$OUT" == *"Upgrade complete"* ]]; check "a whole upgrade beside a site that uses the old includes: nginx can start again" $?
 
+# ── The progress of an upgrade ──
+install_old 1.6.81 1.6.90; run bash /root/pkg-names/upgrade.sh --no-backup; [[ $RC == 0 ]] || check "upgrade before the next tests" 1
+ID=0123456789abcdef0123456789abcdef; CE_RUN_ID=$ID lib progress::set schema; S=/usr/share/clustereye
+systemctl stop clustereye-api
+for base in https://127.0.0.1 "--http2-prior-knowledge http://127.0.0.1"; do
+  run /usr/bin/curl -ski $base/upgrade-status/$ID.json
+  [[ "$(head -n 1 <<< "$OUT")" == *" 200"* && "$OUT" == *'{"format":1,"phase":"schema","exit_code":null,'* && "$(grep -i '^cache-control' <<< "$OUT" | tr -d '\r')" == [Cc]ache-[Cc]ontrol:\ no-store ]] \
+    && grep -qi '^content-type: application/json' <<< "$OUT" && grep -qi '^x-content-type-options: nosniff' <<< "$OUT"; check "${base##* }: served without the API, not to be stored" $?
+done
+run /usr/bin/curl -sk -H 'CEFE: Yes' https://127.0.0.1/upgrade-status/$ID.json; [[ "$OUT" == *'"phase":"schema"'* ]]; check "also with the header of the UI's calls" $?
+code() { /usr/bin/curl -sk --path-as-is -o "$T/body" -w '%{http_code}' "https://127.0.0.1$1"; }
+echo private > $S/upgrade-status/notes.json; echo private > $S/upgrade-status/$ID.json.tmp; echo private > $S/private.json; mkdir $S/upgrade-status/${ID//0/1}.json
+bad=0 OUT=""; for u in "" notes.json $ID.json.tmp $ID.json/ $ID ${ID^^}.json ${ID}0.json ${ID//0/1}.json ${ID//0/2}.json x/$ID.json; do c=$(code "/upgrade-status/$u"); OUT+="$c $u"$'\n'; [[ $c == 404 ]] && ! grep -q private "$T/body" || bad=1; done; check "everything else there: 404" $bad
+# nginx resolves ".." first, so this is /config.js, which everybody may read.
+c=$(code /upgrade-status/../config.js); OUT="$c"; [[ $c == 200 ]] && cmp -s "$T/body" $S/web/config.js; check "/upgrade-status/../config.js is the public /config.js" $?
+bad=0 OUT=""; for u in ../private.json ..%2fprivate.json %2e%2e/private.json ../upgrade-status/notes.json ../../../etc/passwd; do c=$(code "/upgrade-status/$u"); OUT+="$c $u"$'\n'; ! grep -qE 'private|root:' "$T/body" || bad=1; done; check "no way out of the folder" $bad
+rm -rf /usr/share/clustereye/upgrade-status /usr/share/clustereye/private.json; [[ "$(code /upgrade-status/$ID.json)" == 404 ]]; check "no folder: 404" $?
+systemctl start clustereye-api
+
 # ── No file of root's under a name that others can guess ──
 cp "$T/conf" $C; real=$(type -P mktemp); fake mktemp <<X
 out=\$($real "\$@"); echo "made \$out" >> $T/fake.log; echo "\$out"; [[ -d "\$out" ]] || ln -s /root/target "\$out.tmp"

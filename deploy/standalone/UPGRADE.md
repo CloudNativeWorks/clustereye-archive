@@ -126,7 +126,8 @@ it is, and you normally need no restore.
    ```
 
    Exit code 3 now means success: the previous version runs again. 0 is success
-   as well: the new version works after all. With 4 neither runs.
+   as well: the new version works after all. With 4 neither runs. After an upgrade
+   with a package, the server also tries this by itself whenever it starts.
 
 3. Still code 4? If the API's log complains about damaged or missing data, see
    [Restore the database](#restore-the-database-by-hand). If not, send the
@@ -152,10 +153,14 @@ version are in it.
   terminal. It can take some minutes, and with a large database up to 30 minutes,
   because the old version can be slow to start. If the next run says "Another upgrade is
   running", wait and try again. Ctrl-C does not stop it while it goes back.
-- **Power failure or a killed script:** nothing is repaired until you run the
-  command again, so do that soon. The script then finishes the interrupted
-  upgrade if the new version works; if not, it puts the previous version back
-  and starts the upgrade again.
+- **Power failure during an upgrade with a package:** when the server starts
+  again, it finishes the interrupted upgrade if the new version works; if not, it
+  puts the previous version back. Give it some minutes, then look at `phase`, see
+  below. An upgrade with internet is not repaired by itself, nor is the first
+  upgrade that brings this function: then run the command again.
+- **A killed script:** nothing is repaired until you run the command again, so do
+  that soon. The script then finishes the interrupted upgrade if the new version
+  works; if not, it puts the previous version back and starts the upgrade again.
 - **You ran `install.sh` after that, and it failed:** run it again until it
   succeeds. Until then, `upgrade.sh` first finishes or undoes the interrupted
   upgrade, which can put the older version back.
@@ -439,6 +444,7 @@ the place of `--yes`. `--no-backup` is only for packages.
 |---|---|---|
 | `/var/lib/clustereye-upgrade/backups` | [Database backups](#the-database-backup) | Keep |
 | `/var/lib/clustereye-upgrade/previous` | The version before the last upgrade | Keep |
+| `/var/lib/clustereye-upgrade/package` | After exit code 4: the scripts that go back when the server starts | Keep. The next successful run deletes it |
 | `/etc/nginx/conf.d/clustereye.conf.bak.<number>` | nginx configuration before an upgrade | Take over your own changes, then delete |
 | `/etc/nginx/conf.d/clustereye.conf.broken.<number>` | A new configuration that nginx did not accept | Send it to ClusterEye support, then delete |
 | `/etc/nginx/conf.d/clustereye.conf.kept.<time>` | Your configuration, if you changed it after an upgrade was cut off and the script then went back | Take over your changes, then delete |

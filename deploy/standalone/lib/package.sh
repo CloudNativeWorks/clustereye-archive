@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # package.sh — Validate an unpacked customer update package and stage from it.
-# Needs common.sh and download.sh.
+# Needs common.sh, download.sh and rollback.sh.
 #
 # A package (tools/ce_update.py) is a directory with manifest.json, its
 # signature manifest.json.asc, SHA256SUMS (vouched for by "files_sha256" in the
@@ -46,6 +46,12 @@ package::import() {
     fi
   fi
   printf '%s\n' "$dest"
+}
+
+# Flushes the copy to the disk. The server finishes or undoes the upgrade with it
+# when it starts after a power failure.
+package::store() { # <dir>
+  rollback::_sync "$1" && sync -- "$CE_UPGRADE_DIR" || die "Could not store the update package"
 }
 
 # The owner of <dir> may change it at any moment. So root never opens a path in

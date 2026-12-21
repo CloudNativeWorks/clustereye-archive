@@ -213,6 +213,11 @@ fake_dump 'echo PGDMP; for _ in $(seq 250); do echo x; sleep 0.1; done'
 PATH="$T/shim:$PATH" run backup_run; wait
 [[ $RC == 1 && $((SECONDS - t)) -lt 20 && "$OUT" == *"free space on /data"* ]] && no_partial; check "stopped when the disk runs full during the dump" $?
 rm -f $T/disk-full; unshim
+# A run that nobody watches has a limit, others have none.
+fake_dump 'echo PGDMP; for _ in $(seq 80); do echo x; sleep 0.1; done'
+clear_dumps; t=$SECONDS; CE_UNATTENDED=1 CE_BACKUP_LIMIT=3 run backup_run; t=$((SECONDS - t)); OUT+=" ($t s)"
+[[ $RC == 1 && $t -lt 7 && "$OUT" == *"took longer than"* ]] && no_partial && ! pgrep -u clustereye pg_dump > /dev/null; check "unattended: stopped at the limit" $?
+CE_BACKUP_LIMIT=3 run backup_run; [[ "$OUT" != *"took longer"* ]]; check "otherwise there is no limit" $?
 fake_dump "$PGBIN/pg_dump \"\$@\"; setsid sleep 60 & exit 0"
 t=$SECONDS; backup_run > "$T/out" 2>&1; RC=$?; t=$((SECONDS - t)); OUT="$(cat "$T/out") ($t s)"; pkill -u clustereye sleep
 [[ $RC == 1 && $t -lt 30 ]] && no_partial; check "a process that keeps the pipe open does not hang the upgrade" $?

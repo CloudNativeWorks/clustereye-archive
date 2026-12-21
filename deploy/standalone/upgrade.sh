@@ -37,6 +37,7 @@ readonly GITHUB_RAW_BASE="https://archive.clustereye.com/deploy/standalone"
 # name something then, and the current directory be taken for the script's.
 readonly CE_SELF="${BASH_SOURCE[0]:-}"
 
+readonly CE_OWN_RUN_ID="${CE_RUN_ID:-}"   # of a run from the UI
 CE_API_VERSION=""
 CE_UI_VERSION=""
 CE_ASSUME_YES=0
@@ -115,7 +116,9 @@ upgrade::bootstrap() {
 
   if [[ -n "$script_dir" && -f "${script_dir}/lib/common.sh" ]]; then
     CE_SCRIPT_DIR="$script_dir"
-    printf -v CE_RECOVER_COMMAND 'sudo %q --recover' "${script_dir}/upgrade.sh"
+    # root's own copy of a package is not executable.
+    printf -v CE_RECOVER_COMMAND '%q --recover' "${script_dir}/upgrade.sh"
+    if [[ -x "${script_dir}/upgrade.sh" ]]; then CE_RECOVER_COMMAND="sudo $CE_RECOVER_COMMAND"; else CE_RECOVER_COMMAND="sudo bash $CE_RECOVER_COMMAND"; fi
     return 0
   fi
 
@@ -124,7 +127,7 @@ upgrade::bootstrap() {
   CE_WORKDIR=$(mktemp -d) || exit 1
   mkdir -p "$CE_WORKDIR/lib" "$CE_WORKDIR/templates"
 
-  local lib_files=(common.sh secrets.sh download.sh verify.sh config.sh tls.sh nginx.sh progress.sh rollback.sh backup.sh)
+  local lib_files=(common.sh secrets.sh download.sh verify.sh config.sh tls.sh nginx.sh progress.sh rollback.sh backup.sh helper.sh backup-exclude.txt)
   for f in "${lib_files[@]}"; do
     if ! curl -fsSL "${GITHUB_RAW_BASE}/lib/${f}" -o "$CE_WORKDIR/lib/${f}"; then
       echo "[ERR]  Failed to download lib/${f}" >&2
@@ -132,8 +135,10 @@ upgrade::bootstrap() {
     fi
   done
 
-  # Every upgrade re-renders config.js and the nginx files (security headers).
-  local template_files=(config.js.tmpl nginx.conf nginx-http-block.conf nginx-locations.inc nginx-security-headers.inc)
+  # Every upgrade re-renders config.js and the nginx files (security headers), and
+  # installs the upgrade helper.
+  local template_files=(config.js.tmpl nginx.conf nginx-http-block.conf nginx-locations.inc nginx-security-headers.inc
+    clustereye-upgrade.path clustereye-upgrade.service clustereye-upgrade-recover.service)
   for f in "${template_files[@]}"; do
     if ! curl -fsSL "${GITHUB_RAW_BASE}/templates/${f}" -o "$CE_WORKDIR/templates/${f}"; then
       echo "[ERR]  Failed to download templates/${f}" >&2
@@ -169,16 +174,31 @@ upgrade::on_exit() {
       progress::set failed "${CE_UNCHANGED}: ${DIE_REASON}" 1
     fi
     # A restore that ended in the middle could not say so.
+    [[ $rc != 4 ]] || CE_RUN_ID=$(rollback::_value "$ROLLBACK_FLAG" run_id)
     if [[ $rc == 4 && "$(progress::_read phase "${CE_UPGRADE_DIR}/status.json")" != failed ]]; then
       progress::set failed "The previous version could not be put back. ClusterEye may be down; see the upgrade's output. Files of the previous version: $ROLLBACK_DIR" 4
     fi
-    if [[ "$CE_RESULT" != nothing ]]; then
+    upgrade::own_end "$rc"
+    # After 4 the scripts of the package stay: the next start of the server tries again.
+    if [[ "$CE_RESULT" != nothing && $rc != 4 ]]; then
       rm -rf "${CE_UPGRADE_DIR}/package"
-      [[ $rc == 4 ]] || rollback::clean
+      rollback::clean
     fi
   fi
   [[ -z "$CE_WORKDIR" ]] || rm -rf "$CE_WORKDIR"
   exit "$rc"
+}
+
+# When upgrade::recover ended a run from the UI, all it reported was about the
+# earlier upgrade, under the id of that one. This run needs an end as well.
+upgrade::own_end() { # <exit code>
+  local CE_RUN_ID="$CE_OWN_RUN_ID" CE_API_VERSION="" CE_UI_VERSION="" CE_FROM_API_VERSION="" CE_FROM_UI_VERSION="" CE_BACKUP_PATH=""
+  [[ -n "$CE_RUN_ID" && $CE_RECOVER == 0 && "$(progress::_read run_id "${CE_UPGRADE_DIR}/status.json")" != "$CE_RUN_ID" ]] || return 0
+  case "$1" in
+    4) progress::set failed "An earlier upgrade was cut off and could not be undone, so this upgrade did not begin. ClusterEye may be down; see the upgrade's output. Files of the previous version: $ROLLBACK_DIR" 4 ;;
+    3) progress::set rolled_back "An earlier upgrade was cut off and had to be undone, and this upgrade did not begin: ${DIE_REASON}" ;;
+    1) progress::set failed "An earlier upgrade was cut off, and this upgrade did not begin: ${DIE_REASON}" 1 ;;
+  esac
 }
 
 upgrade::trap_signals() {
@@ -323,6 +343,8 @@ upgrade::switch() {
   domain=$(grep -oP "(API_URL:\s*'|Installed for )https?://\K[^':/\s]*" "$FRONTEND_DEST/config.js" 2>/dev/null | head -1 || true)
   ui="${CE_UI_VERSION:-${CE_FROM_UI_VERSION:-unknown}}"
 
+  # On disk before in-progress: the server recovers with it at boot.
+  if [[ $CE_PACKAGE_MODE == 1 ]]; then package::store "$CE_SCRIPT_DIR"; fi
   rollback::begin "$components"
   progress::set install "Installing the new version"
   if [[ -n "$CE_API_VERSION" ]]; then
@@ -377,6 +399,8 @@ upgrade::commit() {
   if [[ $rc == 0 ]]; then
     nginx::remove_legacy_includes || true
     tls::remove_legacy || log::warn "Could not clean up $TLS_OLD_DIR"
+    # Not before: with the previous API back, a new helper would be wrong.
+    helper::install || true
   fi
 }
 
@@ -388,6 +412,8 @@ upgrade::commit() {
 upgrade::recover() {
   # Those of that upgrade.
   local CE_API_VERSION CE_UI_VERSION CE_FROM_API_VERSION CE_FROM_UI_VERSION CE_BACKUP_PATH
+  # Its id too, never that of this run, whose own upgrade has not begun.
+  local CE_RUN_ID; CE_RUN_ID=$(rollback::_value "$ROLLBACK_FLAG" run_id)
   CE_API_VERSION=$(rollback::_value "$ROLLBACK_FLAG" api)
   CE_UI_VERSION=$(rollback::_value "$ROLLBACK_FLAG" ui)
   CE_FROM_API_VERSION=$(rollback::_value "$ROLLBACK_FLAG" from_api)
@@ -395,7 +421,7 @@ upgrade::recover() {
   CE_BACKUP_PATH=$(rollback::_value "$ROLLBACK_FLAG" backup)
 
   log::warn "An earlier upgrade did not finish"
-  rm -rf "${CE_UPGRADE_DIR}/package"   # room for what follows
+  rollback::drop_package_files   # room for what follows
   if upgrade::finishable; then
     local certs keys pass CE_NGINX_TLS_CERT CE_NGINX_TLS_KEY CE_NGINX_TLS_MORE
     tls::_configured   # for the note that tls::remove_legacy leaves
@@ -444,6 +470,7 @@ upgrade::end_recovery() { # <interrupted>
   if [[ $1 == 0 ]]; then
     progress::settle
     upgrade::clean_up
+    helper::install || true   # in case it was not possible before
     api=$(download::installed_version api) ui=$(download::installed_version ui)
     log::ok "Nothing to recover: no upgrade was cut off halfway. Installed: api ${api:-unknown}, ui ${ui:-unknown}"
     if ! systemctl is-active --quiet clustereye-api; then
@@ -496,6 +523,7 @@ main() {
   source "${CE_SCRIPT_DIR}/lib/progress.sh"
   source "${CE_SCRIPT_DIR}/lib/rollback.sh"
   source "${CE_SCRIPT_DIR}/lib/backup.sh"
+  source "${CE_SCRIPT_DIR}/lib/helper.sh"
   local lib=package   # curl mode does not download this one
   if [[ $CE_PACKAGE_MODE == 1 ]]; then source "${CE_SCRIPT_DIR}/lib/${lib}.sh"; fi
 
@@ -522,8 +550,9 @@ main() {
     upgrade::trap_signals
   fi
   [[ $CE_RECOVER == 0 ]] || upgrade::end_recovery 0
-  # Of an earlier run: on a full disk its end would stand for the end of this one.
-  rm -f -- "${CE_UPGRADE_DIR}/status.json" "${CE_UPGRADE_DIR}/status.json.done" && sync -- "$CE_UPGRADE_DIR" || die "Could not write in $CE_UPGRADE_DIR"
+  progress::begin
+  # The scripts of an earlier package must not recover this upgrade at boot.
+  if [[ $CE_PACKAGE_MODE == 0 ]]; then rm -rf -- "${CE_UPGRADE_DIR}/package"; fi
 
   CE_FROM_API_VERSION=$(download::installed_version api)
   CE_FROM_UI_VERSION=$(download::installed_version ui)

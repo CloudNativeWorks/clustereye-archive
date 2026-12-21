@@ -127,6 +127,11 @@ verify::upgrade() {
         VERIFY_API_OK=0 VERIFY_REASON="the API service has stopped"
         return 1
       fi
+      # Then systemd starts nothing any more.
+      if [[ "$(systemctl is-system-running 2>/dev/null || true)" == stopping ]]; then
+        VERIFY_API_OK=0 VERIFY_REASON="the server is shutting down"
+        return 1
+      fi
     fi
 
     # Left once and never entered again, so the end moves once, by one limit.

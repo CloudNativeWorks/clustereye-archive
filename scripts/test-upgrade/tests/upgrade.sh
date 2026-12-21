@@ -186,7 +186,7 @@ failing() { # <command> <pattern> <message> <times>: fails after the start of th
 #!/bin/bash
 left=\$(cat $T/failing/left)
 case "\$*" in $2) if grep -q '^start clustereye-api' $T/systemctl.log && (( left > 0 )); then
-  ls -d $U/package >> $T/failing/package 2>/dev/null
+  ls -d $U/package/api $U/package/ui >> $T/failing/package 2>/dev/null
   echo \$((left - 1)) > $T/failing/left; echo "$1: $3" >&2; exit 1; fi ;; esac
 exec $(command -v "$1") "\$@"
 SH

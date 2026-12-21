@@ -6,6 +6,8 @@
 #                   output goes to /run/ce-test/api.log
 #   nginx           the real nginx
 # The next <n> stops of the API fail while /run/ce-test/stop-fails holds <n>.
+# While /run/ce-test/shutdown exists, the server shuts down: nothing starts any
+# more. list-jobs prints /run/ce-test/jobs.
 # Every call is appended to /run/ce-test/systemctl.log. Other units and verbs
 # succeed and do nothing.
 set -uo pipefail
@@ -72,7 +74,10 @@ stop_api() {
 start_nginx() { nginx_up || (as_service nginx); }
 stop_nginx()  { nginx_up || return 0; kill -TERM "$(cat /run/nginx.pid)"; gone nginx_up; }
 
+[[ ! -e /run/ce-test/shutdown || ! "$verb" =~ ^(start|restart|reload)$ ]] || exit 1
 case "$verb:$unit" in
+  is-system-running:*) if [[ -e /run/ce-test/shutdown ]]; then echo stopping; exit 1; else echo running; fi ;;
+  list-jobs:*) cat /run/ce-test/jobs 2>/dev/null ;;
   start:clustereye-api)   start_api ;;
   stop:clustereye-api)
     left=$(cat /run/ce-test/stop-fails 2>/dev/null || echo 0)

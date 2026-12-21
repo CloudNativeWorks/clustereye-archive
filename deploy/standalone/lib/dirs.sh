@@ -4,7 +4,7 @@
 dirs::ensure() {
   log::step "Creating directory structure"
 
-  install -d -m 0755 -o root -g root /usr/share/clustereye/web
+  install -d -m 0755 -o root -g root /usr/share/clustereye/web /usr/share/clustereye/upgrade-status
   install -d -m 0750 -o clustereye -g clustereye /etc/clustereye
   install -d -m 0755 -o root -g root "$NGINX_INC_DIR" "$TLS_DIR"
   install -d -m 0750 -o clustereye -g clustereye /var/lib/clustereye

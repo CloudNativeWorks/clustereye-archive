@@ -84,14 +84,17 @@ lib() {
   bash -c '
     set -Euo pipefail
     export CE_SCRIPT_DIR=$1; shift
-    for l in common secrets dirs download config tls nginx verify progress rollback package backup postgresql influxdb clickhouse systemd; do
+    for l in common secrets dirs download config tls nginx verify progress rollback package backup helper postgresql influxdb clickhouse systemd; do
       source "$CE_SCRIPT_DIR/lib/$l.sh" || exit 99
     done
     "$@"' lib "$SRC" "$@"
 }
 
 # ── Artifacts ───────────────────────────────────────────────
-fake_api() { sed "s/@VERSION@/$1/g" "$REPO/scripts/test-upgrade/fakes/clustereye-api.py"; } # <version>
+fake_api() { # <version>; without the upgrade helper when $T/no-helper.<version> exists
+  local drop='^$'; [[ ! -e "$T/no-helper.$1" ]] || drop=clustereye-upgrade-helper
+  sed "s/@VERSION@/$1/g; /$drop/d" "$REPO/scripts/test-upgrade/fakes/clustereye-api.py"
+}
 fake_ui() { # <version> <dest.tar.gz>; laid out like the real one
   local d; d=$(mktemp -d)
   mkdir "$d/assets"
@@ -178,12 +181,12 @@ exit_code()     { sed -n 's/^.*,"exit_code":\([0-9a-z]*\),.*/\1/p' /var/lib/clus
 phase_message() { sed -n 's/^.*"message":"\([^"]*\)".*/\1/p' /var/lib/clustereye-upgrade/status.json; }
 marker()        { tr '\n' ' ' < /var/lib/clustereye-upgrade/installed-versions; }
 # Content, owner, mode and link target of everything an upgrade may touch. Not
-# the new TLS folder and the nginx backups, which a restore leaves, nor what is
-# only staged (*.new).
+# the new TLS folder, the nginx backups and the public progress, which a restore
+# leaves, nor what is only staged (*.new).
 state() {
   local f
   find /usr/local/bin /usr/share/clustereye /etc/clustereye /etc/nginx/clustereye /etc/nginx/conf.d \
-      -path /etc/nginx/clustereye/tls -prune -o -path /etc/nginx/clustereye -prune -o -name 'clustereye.conf.*' -prune -o -name '*.new' -prune -o -print 2>/dev/null | sort |
+      -path /usr/share/clustereye/upgrade-status -prune -o -path /etc/nginx/clustereye/tls -prune -o -path /etc/nginx/clustereye -prune -o -name 'clustereye.conf.*' -prune -o -name '*.new' -prune -o -print 2>/dev/null | sort |
     while IFS= read -r f; do
       stat -c '%n %U:%G %a %N' "$f"
       [[ ! -f "$f" ]] || sha256sum < "$f"
@@ -242,8 +245,8 @@ install_old() { # <api> <ui>
   systemctl stop clustereye-api; systemctl stop nginx
   rm -rf /etc/clustereye /var/lib/clustereye /var/lib/clustereye-upgrade \
          /etc/nginx/clustereye /etc/nginx/conf.d/clustereye.conf* /usr/share/clustereye \
-         /usr/local/bin/clustereye-api /usr/local/bin/clustereye-api.*
-  rm -f /run/ce-test/api-behaviour* /run/ce-test/nginx-test-fails /run/ce-test/slow-schema-seconds /run/ce-test/slow-start-seconds /run/ce-test/stop-fails /run/ce-test/restart-delay /run/ce-test/*.log
+         /usr/local/bin/clustereye-api /usr/local/bin/clustereye-api.* /etc/systemd/system/clustereye-upgrade*
+  rm -f /run/ce-test/shutdown /run/ce-test/jobs /run/ce-test/api-behaviour* /run/ce-test/nginx-test-fails /run/ce-test/slow-schema-seconds /run/ce-test/slow-start-seconds /run/ce-test/stop-fails /run/ce-test/restart-delay /run/ce-test/*.log
   getent passwd clustereye >/dev/null \
     || useradd --system --user-group --home-dir /var/lib/clustereye --no-create-home \
          --shell /usr/sbin/nologin clustereye

@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       echo "Usage: $0 [--purge] [--purge-db] [--purge-influxdb] [--purge-clickhouse] [--yes-i-mean-it]"
       echo ""
-      echo "Default:             Remove binary, systemd unit, nginx config, journald drop-in"
+      echo "Default:             Remove binary, systemd units, nginx config, journald drop-in"
       echo "                     Preserves: config, secrets, TLS, databases"
       echo "--purge:             Also remove /etc/clustereye, /etc/nginx/clustereye (TLS), /var/lib/clustereye, /var/lib/clustereye-upgrade, /var/log/clustereye, user/group, nginx config"
       echo "--purge-db:          Also remove local PostgreSQL packages and data"
@@ -87,6 +87,18 @@ if [[ "$FORCE" != "true" ]]; then
     exit 0
   fi
 fi
+
+# ── Remove the upgrade helper ───────────────────────────────
+for unit in clustereye-upgrade.path clustereye-upgrade.service clustereye-upgrade-recover.service; do
+  if [[ -f "/etc/systemd/system/$unit" ]]; then
+    systemctl disable --now "$unit" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$unit"
+    systemctl daemon-reload
+    log_info "Removed: $unit"
+  fi
+done
+rm -f /var/lib/clustereye-upgrade/helper-version /var/lib/clustereye-upgrade/backup-exclude.txt
+rm -rf /usr/share/clustereye/upgrade-status /var/lib/clustereye/upgrade   # progress files, an uploaded package
 
 # ── Stop and disable ClusterEye API ────────────────────────
 log_info "Stopping ClusterEye API service..."

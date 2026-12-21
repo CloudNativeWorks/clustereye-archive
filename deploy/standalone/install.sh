@@ -206,13 +206,14 @@ bootstrap_if_needed() {
   local lib_files=(
     common.sh preflight.sh user.sh dirs.sh download.sh secrets.sh
     postgresql.sh influxdb.sh clickhouse.sh config.sh tls.sh nginx.sh systemd.sh
-    firewall.sh journald.sh verify.sh rollback.sh
+    firewall.sh journald.sh verify.sh rollback.sh helper.sh backup-exclude.txt
   )
   local template_files=(
     nginx.conf nginx-http-block.conf nginx-locations.inc nginx-security-headers.inc
     clustereye-api.service server.yml.tmpl
     config.js.tmpl journald-clustereye.conf
     clickhouse-schema.sql
+    clustereye-upgrade.path clustereye-upgrade.service clustereye-upgrade-recover.service
   )
 
   for f in "${lib_files[@]}"; do
@@ -294,6 +295,7 @@ main() {
   source "${CE_SCRIPT_DIR}/lib/journald.sh"
   source "${CE_SCRIPT_DIR}/lib/verify.sh"
   source "${CE_SCRIPT_DIR}/lib/rollback.sh"
+  source "${CE_SCRIPT_DIR}/lib/helper.sh"
 
   # Not while an upgrade runs: both replace the same files.
   require_root
@@ -353,6 +355,7 @@ main() {
   tls::remove_legacy
   # Record what was installed; upgrade.sh reads it (the binary is never run for it).
   download::write_installed_versions "$CE_API_VERSION" "$CE_UI_VERSION"
+  helper::install || true
   # Also when a service started by a package's script inherited it.
   flock -u "$ROLLBACK_LOCK_FD"
   verify::print_summary

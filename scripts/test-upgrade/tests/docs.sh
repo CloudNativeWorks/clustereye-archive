@@ -193,7 +193,7 @@ OUT="document: $opts_doc, code: $opts_code"; [[ -n "$opts_doc" && "$opts_doc" ==
 # The paths: those of the code, with the endings that the code adds.
 lib eval 'printf "%s\n" "$TLS_OLD_DIR" "$TLS_OLD_NOTE" "$TLS_OLD_DIR.old-<time>" "$TLS_DIR" "$CE_UPGRADE_DIR" "$TLS_CERT" "$TLS_KEY" "$TLS_PASS" "$TLS_DIR.discard-<time>" \
   "$NGINX_CONF.bak.<number>" "$NGINX_CONF.broken.<number>" "$NGINX_CONF.kept.<time>" "$CE_UPGRADE_DIR/nginx-includes-<time>" \
-  "$BACKUP_DIR" "$ROLLBACK_DIR" "$ROLLBACK_FLAG" "$CE_UPGRADE_DIR/status.json" "$SECRETS_FILE"' | sort > "$T/paths-code"
+  "$BACKUP_DIR" "$CE_UPGRADE_DIR/package" "$ROLLBACK_DIR" "$ROLLBACK_FLAG" "$CE_UPGRADE_DIR/status.json" "$SECRETS_FILE"' | sort > "$T/paths-code"
 grep -oE '/(etc|var)/[A-Za-z0-9_./<>-]+' "$DOC" | sed 's#/<backup-file>$##; s#[.]$##' | grep -vx /etc/clustereye | sort -u > "$T/paths-doc"
 run diff "$T/paths-code" "$T/paths-doc"; check "the same paths in document and code" $RC
 for c in '${NGINX_CONF}.bak.$(date' '${NGINX_CONF}.broken.$(date' '${NGINX_CONF}.kept.$(date' '${CE_UPGRADE_DIR}/nginx-includes-$(date' '${TLS_OLD_DIR}.old-$(date' 'discard="${TLS_DIR}.discard"' '${discard}-$(date'; do
@@ -219,6 +219,10 @@ says "It keeps ports, listen addresses, certificate paths and the server names o
 says "\`--yes\`, or the same versions again, installs everything again even if it is up to date, with a short outage"
 # --recover: 0, 3 and 4 as tests/recover.sh proves them.
 says "Exit code 3 now means success: the previous version runs again. 0 is success as well: the new version works after all. With 4 neither runs."
+# tests/helper.sh proves these.
+says "when the server starts again, it finishes the interrupted upgrade if the new version works; if not, it puts the previous version back."
+says "An upgrade with internet is not repaired by itself, nor is the first upgrade that brings this function: then run the command again."
+says "After an upgrade with a package, the server also tries this by itself whenever it starts."
 says "Exit code 0 then means that the upgrade was finished or that there was nothing to do, 3 that the previous version runs again."
 says "It puts the previous version back and starts it; code 3 means success."
 says "After a lost SSH session, \`message\` has the reason and \`exit_code\` the code. After code 4, running it with \`--recover\` also prints the advice again."
