@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Nothing from another host, whatever latest.json says. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <title>ClusterEye update package</title>
+    <link rel="icon" href="data:,">
+    <style>
+        /* The look of ../style.css, copied: this page loads nothing but latest.json. */
+        :root {
+            color-scheme: dark;
+            --bg-primary: #0d1117;
+            --bg-secondary: #161b22;
+            --bg-tertiary: #21262d;
+            --border-color: #30363d;
+            --text-primary: #e6edf3;
+            --text-secondary: #8b949e;
+            --accent-blue: #58a6ff;
+            --accent-green: #238636;
+            --accent-green-hover: #2ea043;
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        body {
+            margin: 0;
+            font-family: var(--font-sans);
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            line-height: 1.6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        a { color: var(--accent-blue); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        :focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+        .container { width: 100%; max-width: 860px; margin: 0 auto; padding: 0 24px; }
+        header {
+            text-align: center;
+            padding: 48px 0 40px;
+            border-bottom: 1px solid var(--border-color);
+            background: linear-gradient(180deg, rgba(88, 166, 255, 0.05) 0%, transparent 100%);
+        }
+        h1 { margin: 0; font-size: 2rem; font-weight: 700; letter-spacing: -0.5px; }
+        h1 span { color: var(--accent-blue); }
+        .subtitle { margin: 8px 0 0; color: var(--text-secondary); }
+        main { flex: 1; }
+        main.container { padding-top: 40px; }
+        section { margin-bottom: 40px; }
+        h2 { margin: 0 0 16px; font-size: 1.25rem; font-weight: 600; }
+        .card {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 20px;
+        }
+        .card p { margin: 0; }
+        .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+        .versions { font-size: 1.125rem; font-weight: 600; }
+        .muted { color: var(--text-secondary); font-size: 0.875rem; }
+        .button {
+            display: inline-block;
+            padding: 8px 18px;
+            border-radius: 6px;
+            background: var(--accent-green);
+            color: #fff;
+            font-weight: 500;
+        }
+        .button:hover { background: var(--accent-green-hover); text-decoration: none; }
+        dl { margin: 20px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; }
+        dt { color: var(--text-secondary); font-size: 0.875rem; }
+        dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+        dd ul { margin: 0; padding-left: 18px; }
+        code { font-family: var(--font-mono); font-size: 0.875rem; }
+        pre {
+            margin: 6px 0 0;
+            padding: 12px 16px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        ol { margin: 0; padding-left: 22px; }
+        ol > li { margin-bottom: 16px; }
+        ol > li:last-child { margin-bottom: 0; }
+        .system { margin-top: 12px; }
+        footer {
+            text-align: center;
+            padding: 32px 0;
+            border-top: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+        @media (max-width: 640px) {
+            header { padding: 32px 0; }
+            dl { grid-template-columns: 1fr; gap: 2px; }
+            dd { margin-bottom: 10px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <h1>ClusterEye<span>Updates</span></h1>
+            <p class="subtitle">The update package for a ClusterEye server, also for one without internet access</p>
+        </div>
+    </header>
+
+    <main class="container">
+        <section>
+            <h2>Newest package</h2>
+            <div class="card">
+                <p id="message" role="status"></p>
+                <noscript><p>This page needs JavaScript. Without it, open <a href="latest.json">latest.json</a>: under <code>package</code> are the address of the file and its SHA-256 checksum. If that page does not exist, no package has been published yet.</p></noscript>
+                <div id="package" hidden>
+                    <div class="top">
+                        <div>
+                            <div class="versions" id="versions"></div>
+                            <div class="muted" id="date"></div>
+                        </div>
+                        <a class="button" id="download" download>Download</a>
+                    </div>
+                    <dl>
+                        <dt>File</dt><dd><code id="file"></code></dd>
+                        <dt>Size</dt><dd id="size"></dd>
+                        <dt>SHA-256</dt><dd><code id="sha256"></code></dd>
+                        <dt id="notes-label">What is new</dt><dd id="notes-cell"><ul id="notes"></ul></dd>
+                    </dl>
+                </div>
+            </div>
+        </section>
+
+        <section id="steps" hidden>
+            <h2>What to do with it</h2>
+            <div class="card">
+                <ol>
+                    <li>
+                        <strong>Download the file and compare its checksum.</strong>
+                        Run the command for your computer in the folder with the file. The result must be the SHA-256 value above; capital and small letters are the same. If it differs, download the file again.
+                        <div class="system"><span class="muted">Windows</span><pre><code id="windows"></code></pre></div>
+                        <div class="system"><span class="muted">macOS</span><pre><code id="macos"></code></pre></div>
+                        <div class="system"><span class="muted">Linux</span><pre><code id="linux"></code></pre></div>
+                    </li>
+                    <li>
+                        <strong>Take the file to a computer that can open your ClusterEye</strong>, for example on a USB stick.
+                    </li>
+                    <li>
+                        <strong>Sign in to ClusterEye as an administrator</strong>, open Settings → System Status and choose “Upload package file”. Do not unpack the file. Your ClusterEye server checks the ClusterEye signature of the package by itself and refuses a file that was changed.
+                    </li>
+                </ol>
+            </div>
+        </section>
+
+        <section>
+            <h2>Your ClusterEye has no “Upload package file”?</h2>
+            <div class="card">
+                <p>Then the server probably has an older version that cannot be upgraded from the browser yet. Upgrade it once more over SSH; this installs what later upgrades from the browser need. The steps are in the <a href="../deploy/standalone/UPGRADE.md">upgrade guide</a>, which also says what to do if an upgrade fails.</p>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <div class="container"><a href="../">ClusterEye Archive</a></div>
+    </footer>
+
+    <script>
+        (function () {
+            'use strict';
+            // latest.json is data: it is checked, and shown only as text.
+            var LINK = /^https:\/\/archive\.clustereye\.com\/updates\/(clustereye-api(\d{1,9}\.\d{1,9}\.\d{1,9})-ui(\d{1,9}\.\d{1,9}\.\d{1,9})\.ceupdate)$/;
+            var NONE = 'No update package has been published yet.';
+            var UNREADABLE = 'The newest package could not be read. Reload this page. If that does not help, a proxy or firewall may be in the way: try another computer or network.';
+
+            function el(id) { return document.getElementById(id); }
+            function text(id, value) { el(id).textContent = value; }
+
+            function read(feed) {
+                var p = feed && feed.package;
+                var link = p && typeof p.url === 'string' && LINK.exec(p.url);
+                if (!link || link[2] !== p.api_version || link[3] !== p.ui_version
+                    || typeof p.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.sha256)
+                    || !Number.isSafeInteger(p.size) || p.size <= 0) {
+                    throw new Error('latest.json is not valid');
+                }
+                var release = (Array.isArray(feed.releases) ? feed.releases : []).find(function (r) {
+                    return r && r.api_version === p.api_version && r.ui_version === p.ui_version;
+                }) || {};
+                return {
+                    url: link[0], file: link[1], api: link[2], ui: link[3], sha256: p.sha256, size: p.size,
+                    date: /^\d{4}-\d{2}-\d{2}$/.test(release.date) ? release.date : '',
+                    notes: (Array.isArray(release.notes) ? release.notes : []).filter(function (n) {
+                        return typeof n === 'string' && n.trim();
+                    })
+                };
+            }
+
+            function show(p) {
+                text('versions', 'API ' + p.api + ' · UI ' + p.ui);
+                text('date', p.date && 'Released on ' + p.date);
+                el('download').href = p.url;
+                text('file', p.file);
+                text('size', (p.size / 1e6).toFixed(1) + ' MB (' + p.size.toLocaleString('en-US') + ' bytes)');
+                text('sha256', p.sha256);
+                p.notes.forEach(function (note) {
+                    var li = document.createElement('li');
+                    li.textContent = note;
+                    el('notes').appendChild(li);
+                });
+                el('notes-label').hidden = el('notes-cell').hidden = p.notes.length === 0;
+                text('windows', 'certutil -hashfile ' + p.file + ' SHA256');
+                text('macos', 'shasum -a 256 ' + p.file);
+                text('linux', 'sha256sum ' + p.file);
+                el('message').hidden = true;
+                el('package').hidden = el('steps').hidden = false;
+            }
+
+            text('message', 'Looking for the newest package…');
+            fetch('latest.json', { cache: 'no-cache', credentials: 'omit' }).then(function (answer) {
+                if (answer.status === 404) { text('message', NONE); return; }
+                if (!answer.ok) { throw new Error('status ' + answer.status); }
+                return answer.json().then(function (feed) { show(read(feed)); });
+            }).catch(function () { text('message', UNREADABLE); });
+        })();
+    </script>
+</body>
+</html>

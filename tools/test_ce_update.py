@@ -304,6 +304,16 @@ class Pack(Env):
         self.assertIn("SHA256SUMS", names)
         self.assertIn("lib/sub/extra.sh", names)
 
+    def test_download_page_stays_and_is_not_in_the_package(self):
+        page = self.write("updates/index.html", "page\n")
+        self.built()
+        self.write("updates/.stage/manifest.json.asc", "sig")
+        self.assertEqual(self.run_tool("pack", "--out", "updates").returncode, 0)
+        with open(page) as f:
+            self.assertEqual(f.read(), "page\n")
+        with tarfile.open(os.path.join(self.cwd, "updates/clustereye-api1.6.82-ui1.6.91.ceupdate")) as t:
+            self.assertEqual([n for n in t.getnames() if n.endswith(".html")], [])
+
     def test_pack_is_reproducible(self):
         self.built()
         self.write("updates/.stage/manifest.json.asc", "sig")

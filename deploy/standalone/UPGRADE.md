@@ -4,23 +4,31 @@ For a server that was installed with ClusterEye's `install.sh`. One file, the
 update package, upgrades the API and the UI (the web interface). The server
 needs no internet access.
 
-The script backs up the database first. If the new version does not work, it
+The upgrade backs up the database first. If the new version does not work, it
 puts the previous version back by itself. Agents and the database software are
 not upgraded.
 
-You can skip versions. For a normal upgrade, read up to [Exit codes](#exit-codes). The rest is for
-problems and background.
+There are two ways:
 
-`1.6.82` and `1.6.91` are examples: use the versions in the name of your file.
-If you are logged in as root, leave out `sudo`.
+- [From the UI](#upgrade-from-the-ui): an administrator does everything in the
+  browser. The server must be ready for this, which takes one upgrade over SSH.
+- [Over SSH](#upgrade-over-ssh): on the server itself. You need it for that one
+  upgrade, and you can use it for every other.
 
-**The first update package is not published yet.** As long as the address in
-step 1 below says "404", use [Upgrade with internet instead](#upgrade-with-internet-instead).
+You can skip versions. For a normal upgrade, read the next section and the one for
+the way you choose. The rest is for problems and background.
+
+`1.6.82` and `1.6.91` in the commands are examples: use the versions in the name of
+your file. If you are logged in as root, leave out `sudo`.
+
+**No update package yet?** If <https://archive.clustereye.com/updates/> says that
+none has been published, use [Upgrade with internet instead](#upgrade-with-internet-instead).
 
 ## Before you start
 
 - **Plan an outage.** ClusterEye is down, and collects no monitoring data, from
-  the message "The API is stopped now" until the upgrade ends. The new version
+  the message "The API is stopped now" until the upgrade ends. In the UI, that is
+  from the step **Install** on. Agents reconnect by themselves. The new version
   may have to change the database, which can take up to 60 minutes if it is
   large. The backup is made before the outage.
 - **Free disk space:** at least the size of the database plus 2 GB, on the disk
@@ -37,13 +45,100 @@ step 1 below says "404", use [Upgrade with internet instead](#upgrade-with-inter
   paths and the server names of ClusterEye's own site. It warns about each other
   server name and port in that file. Note any other change you made, and make it again afterwards.
 
-## Upgrade
+## Upgrade from the UI
+
+**Once, over SSH: make the server ready.** An upgrade needs root rights, which
+ClusterEye itself does not have. So the server gets a small helper that runs only
+for an upgrade. API 1.6.84 and later bring it:
+
+- **New installation** with such a version: ready, nothing to do.
+- **Older server:** upgrade it one last time [over SSH](#upgrade-over-ssh) or
+  [with internet](#upgrade-with-internet-instead). The next upgrades can then
+  start in the UI.
+
+**1. Open the card.** Log in as an administrator and open **Settings → System
+Status**. The card **ClusterEye version** shows the installed and the available
+version. If it says that this server cannot be upgraded from here yet, make it ready
+first, see above.
+
+**2. Choose Update now.** Your browser downloads the package and sends it to the
+server; the server itself needs no internet access. Keep the tab open until the
+transfer has ended. If the browser has no internet access either, see
+[below](#without-internet-in-the-browser).
+
+**3. Confirm** in the dialog that opens after the transfer. It shows the versions and
+whether a backup is possible. Enter your ClusterEye password, and the 2FA code if it
+asks for one.
+
+**4. Wait.** The card shows the steps Verify, Back up, Install and Check. ClusterEye
+restarts on the way, so the page has no connection for some time. That is
+expected. You can close the browser now; the upgrade goes on. The card also shows
+it to other administrators.
+
+**5. Read the result** on the card, see [the results](#the-results-in-the-ui). After
+a successful upgrade, choose **Reload ClusterEye**.
+
+Good to know:
+
+- **No backup possible?** The dialog says why. Correct that, or tick **Continue
+  without a backup; I have my own**.
+- **Running work:** the upgrade does not start while Database Fleet or the Migrator
+  works on something. The dialog names it. Wait until it has finished.
+- **Your own proxy in front of ClusterEye** must let requests of 8 MiB through, or
+  the transfer fails.
+- **Check for new versions:** the browser of an administrator asks
+  `archive.clustereye.com`, not the server. The switch on the card turns this off.
+
+### Without internet in the browser
+
+1. On a computer with internet, open <https://archive.clustereye.com/updates/>. It
+   shows the newest package, its checksum and how to compare it. Download the file.
+2. Take the file to a computer that can open your ClusterEye, for example on a USB
+   stick. Do not unpack it.
+3. On the card, choose **Upload package file** and select it. Go on with step 3 above.
+
+The server checks the ClusterEye signature of every package by itself and refuses
+a file that is damaged or was changed.
+
+### The results in the UI
+
+| Result | The server now | What to do |
+|---|---|---|
+| Upgrade complete | Runs the new version | Reload the page. A package cannot go back to an older version |
+| The upgrade did not begin | Nothing was changed: it runs the same version as before | Read the reason on the card and correct it. Then start again; if the package is not on the card any more, upload it again |
+| The upgrade failed and was undone | Runs the previous version again. The database is not set back; you normally need no restore | Read the reason and the log on the card. Correct it and start again, or send the log to ClusterEye support |
+| The upgrade failed and could not be undone, or it is not known how the upgrade ended | ClusterEye may be down | See below |
+
+**If ClusterEye does not come back**, or the card does not know how the upgrade ended:
+wait some minutes first. After a power failure or a killed upgrade, the server
+finishes it or puts the previous version back by itself. Then look at the server
+over SSH:
+
+```bash
+sudo systemctl status clustereye-api
+sudo journalctl -u clustereye-upgrade -n 200
+```
+
+Correct what you find there, for example a full disk. Then put the previous
+version back. This starts no upgrade:
+
+```bash
+sudo bash /var/lib/clustereye-upgrade/package/upgrade.sh --recover
+```
+
+Exit code 3 means success here: the previous version runs again. 0 is success as
+well: the new version works after all. If the file does not exist, no upgrade is
+left to undo. After code 4, go on with step 3 of
+[After exit code 4](#after-exit-code-4).
+
+## Upgrade over SSH
 
 **1. Download**, on a computer with internet. Open
-<https://archive.clustereye.com/updates/latest.json>. Under `package` you find
-the address of the file (`url`) and its checksum (`sha256`). Download the file.
+<https://archive.clustereye.com/updates/>. The page shows the newest package, its
+checksum (SHA-256) and what is new. Download the file. For scripts, `url` and
+`sha256` are also in <https://archive.clustereye.com/updates/latest.json>.
 
-**2. Compare the checksum** with `sha256`. If it differs, download again.
+**2. Compare the checksum** with the one on the page. If it differs, download again.
 
 ```bash
 sha256sum clustereye-api1.6.82-ui1.6.91.ceupdate
@@ -84,12 +179,15 @@ echo $?
 sudo rm -r /root/ce-upgrade-1.6.82
 ```
 
-**The comparison in steps 2 and 3 is always necessary:** only it shows that you
+**The comparison in steps 2 and 3 is always necessary over SSH:** only it shows that you
 have the file that ClusterEye published. The script's own checks find damaged or
 mixed files. If it warns that "the ClusterEye signature was NOT checked",
 because `gpg` is not installed, you can go on if you made the comparison.
 
 ## Exit codes
+
+For an upgrade over SSH. What the UI shows is in
+[The results in the UI](#the-results-in-the-ui).
 
 | Code | Meaning | The server now | What to do |
 |---|---|---|---|
@@ -125,6 +223,9 @@ it is, and you normally need no restore.
    sudo /root/ce-upgrade-1.6.82/upgrade.sh --recover
    ```
 
+   After an upgrade from the UI, take the command in
+   [The results in the UI](#the-results-in-the-ui) instead.
+
    Exit code 3 now means success: the previous version runs again. 0 is success
    as well: the new version works after all. With 4 neither runs. After an upgrade
    with a package, the server also tries this by itself whenever it starts.
@@ -146,8 +247,12 @@ version are in it.
 
 ## If the upgrade is interrupted
 
-**Run the same command again.** It does not matter where the upgrade stopped.
+**Over SSH: run the same command again.** It does not matter where the upgrade stopped.
 
+- **An upgrade from the UI** does not need the browser: it goes on when you close
+  it. After a power failure, or when it was killed, the server finishes the upgrade
+  or puts the previous version back by itself. Open the card again after some
+  minutes.
 - **Lost SSH session or Ctrl-C:** the script stops and, if it had begun to
   change the server, puts the previous version back. That goes on without your
   terminal. It can take some minutes, and with a large database up to 30 minutes,
@@ -158,7 +263,7 @@ version are in it.
   puts the previous version back. Give it some minutes, then look at `phase`, see
   below. An upgrade with internet is not repaired by itself, nor is the first
   upgrade that brings this function: then run the command again.
-- **A killed script:** nothing is repaired until you run the command again, so do
+- **A killed script, started over SSH:** nothing is repaired until you run the command again, so do
   that soon. The script then finishes the interrupted upgrade if the new version
   works; if not, it puts the previous version back and starts the upgrade again.
 - **You ran `install.sh` after that, and it failed:** run it again until it
@@ -180,7 +285,8 @@ cat /var/lib/clustereye-upgrade/status.json
 
 ## Refusals
 
-Nothing was changed. Correct the cause and run the same command again.
+Nothing was changed. Correct the cause and run the same command again. In the UI,
+upload the package again and start it.
 
 | Message | What to do |
 |---|---|
@@ -433,6 +539,9 @@ upgraded. For the UI alone, the API must be running.
 curl -fsSL https://archive.clustereye.com/deploy/standalone/upgrade.sh | sudo bash -s -- --api-version=1.6.82 --ui-version=1.6.91
 ```
 
+After an upgrade to API 1.6.84 or later, the next one can start in the
+[UI](#upgrade-from-the-ui).
+
 Exit codes and going back are the same as with a package. `--recover` takes
 the place of `--yes`. `--no-backup` is only for packages.
 
@@ -445,6 +554,7 @@ the place of `--yes`. `--no-backup` is only for packages.
 | `/var/lib/clustereye-upgrade/backups` | [Database backups](#the-database-backup) | Keep |
 | `/var/lib/clustereye-upgrade/previous` | The version before the last upgrade | Keep |
 | `/var/lib/clustereye-upgrade/package` | After exit code 4: the scripts that go back when the server starts | Keep. The next successful run deletes it |
+| `/var/lib/clustereye-upgrade/logs` | The logs of the last five upgrades from the UI | Keep |
 | `/etc/nginx/conf.d/clustereye.conf.bak.<number>` | nginx configuration before an upgrade | Take over your own changes, then delete |
 | `/etc/nginx/conf.d/clustereye.conf.broken.<number>` | A new configuration that nginx did not accept | Send it to ClusterEye support, then delete |
 | `/etc/nginx/conf.d/clustereye.conf.kept.<time>` | Your configuration, if you changed it after an upgrade was cut off and the script then went back | Take over your changes, then delete |

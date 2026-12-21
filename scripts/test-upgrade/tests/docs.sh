@@ -45,6 +45,8 @@ UNPACK=$(cmd 'sudo mkdir'); UPGRADE=$(cmd 'ce-upgrade-1.6.82/upgrade.sh$')
 fresh; echo "other" > /etc/clustereye/tls/mine.key
 OUT="$(export PGHOST=/tmp PGPORT=5433; bash -c "$(cmd pg_size_pretty | sed 's/sudo -u postgres/runuser -u postgres --/')" 2>/dev/null)"
 [[ "$OUT" =~ ^[0-9]+\ [kMG]B$ ]]; check "before: the size of the database" $?
+in_doc "<https://archive.clustereye.com/updates/>" && grep -q "fetch('latest.json'" "$REPO/updates/index.html"; check "step 1: the page is there and reads latest.json" $?
+in_doc "<https://archive.clustereye.com/updates/latest.json>"; check "and the document names latest.json" $?
 as_admin "curl -fsS https://archive.clustereye.com/updates/latest.json"
 URL=$(sed -n 's/^ *"url": "\(.*\)",$/\1/p' <<< "$OUT"); SUM=$(sed -n 's/^ *"sha256": "\(.*\)",$/\1/p' <<< "$OUT")
 [[ "$URL" == *"/$PKG" && -n "$SUM" ]] && grep -q '"package"' <<< "$OUT"; check "step 1: latest.json has package, url and sha256" $?
@@ -88,10 +90,10 @@ as_admin "$UPGRADE"; wait $watcher
 [[ $RC == 4 && "$OUT" == *"The files of the previous version are all in place"* ]]; check "exit code 4: names the way out" $?
 [[ "$OUT" == *"rm $U/in-progress"* && "$OUT" == *"sudo /root/ce-upgrade-1.6.82/upgrade.sh --recover"* && "$OUT" == *"Restore the database by hand"* ]]; check "and the file, the command and the section of the document" $?
 grep -qx '## Restore the database by hand' "$DOC"; check "which exists under that name" $?
-LOOK=$(cmd 'systemctl status'); for c in "systemctl status clustereye-api nginx" "journalctl -u clustereye-api -n 100" "nginx -t"; do
+LOOK=$(cmd 'systemctl status clustereye-api nginx'); for c in "systemctl status clustereye-api nginx" "journalctl -u clustereye-api -n 100" "nginx -t"; do
   [[ "$OUT" == *"$c"* && "$LOOK" == *"sudo $c"* ]]; check "both say: $c" $?
 done
-RECOVER=$(cmd 'upgrade.sh --recover$')
+RECOVER=$(cmd 'ce-upgrade-1.6.82/upgrade.sh --recover$')
 as_admin "$RECOVER"; [[ $RC == 4 ]]; check "--recover while the old version cannot start: 4 again" $?
 
 # ── Restoring the database ──────────────────────────────────
@@ -164,6 +166,21 @@ fresh; as_admin "$UNPACK"; api_behaviour crash 1.6.82; after=$T/systemctl.log
 as_admin "$UPGRADE"; wait $watcher; [[ $RC == 4 ]]; check "exit code 4 again" $?
 api_behaviour ok 1.6.82; as_admin "$(cmd in-progress)"; as_admin "$UPGRADE"; [[ $RC == 0 ]] && new_served; check "in-progress removed: an upgrade goes through" $?
 
+# ── After an upgrade from the UI ────────────────────────────
+# Started as the helper does it: the scripts are gone when it has ended.
+UI_RECOVER=$(cmd 'package/upgrade.sh --recover$'); UI_LOOK=$(cmd 'journalctl -u clustereye-upgrade ')
+from_ui() {
+  mkdir -p -m 0700 $U/run; cp -R /root/pkg $U/run/id
+  run env -C / CE_UNATTENDED=1 CE_RUN_ID=0123456789abcdef0123456789abcdef bash $U/run/id/upgrade.sh --no-backup; rm -r $U/run
+}
+fresh; api_behaviour crash 1.6.82
+(until grep -q '^start clustereye-api' "$T/systemctl.log"; do sleep 0.1; done; api_behaviour crash 1.6.81) & watcher=$!
+from_ui; wait $watcher; [[ $RC == 4 && "$OUT" == *"$UI_RECOVER"* ]]; check "from the UI, exit code 4: the log names the documented command" $?
+api_behaviour ok 1.6.81; as_admin "$UI_RECOVER"; [[ $RC == 3 ]] && old_served; check "which puts the previous version back" $?
+[[ ! -e $U/package/upgrade.sh ]]; check "and then no upgrade is left to undo" $?
+[[ -e "$SRC/templates/clustereye-upgrade.service" && "$UI_LOOK" == *"systemctl status clustereye-api"* ]]; check "the log is that of the helper's unit" $?
+api_behaviour ok 1.6.82; from_ui; [[ $RC == 0 && ! -e $U/package ]] && new_served; check "from the UI: upgraded" $?
+
 # ── With internet ───────────────────────────────────────────
 fresh; as_admin "$(cmd 'bash -s --$')"; [[ $RC == 2 && "$OUT" == *1.6.82*1.6.91*1.6.81*1.6.90* ]] && old_served; check "exit code 2: versions shown, nothing changed" $?
 as_admin "$(cmd 'bash -s -- --yes')"; [[ $RC == 0 && ! -e $U/backups ]] && new_served; check "--yes: upgraded without a backup" $?
@@ -193,7 +210,7 @@ OUT="document: $opts_doc, code: $opts_code"; [[ -n "$opts_doc" && "$opts_doc" ==
 # The paths: those of the code, with the endings that the code adds.
 lib eval 'printf "%s\n" "$TLS_OLD_DIR" "$TLS_OLD_NOTE" "$TLS_OLD_DIR.old-<time>" "$TLS_DIR" "$CE_UPGRADE_DIR" "$TLS_CERT" "$TLS_KEY" "$TLS_PASS" "$TLS_DIR.discard-<time>" \
   "$NGINX_CONF.bak.<number>" "$NGINX_CONF.broken.<number>" "$NGINX_CONF.kept.<time>" "$CE_UPGRADE_DIR/nginx-includes-<time>" \
-  "$BACKUP_DIR" "$CE_UPGRADE_DIR/package" "$ROLLBACK_DIR" "$ROLLBACK_FLAG" "$CE_UPGRADE_DIR/status.json" "$SECRETS_FILE"' | sort > "$T/paths-code"
+  "$BACKUP_DIR" "$CE_UPGRADE_DIR/logs" "$CE_UPGRADE_DIR/package" "$CE_UPGRADE_DIR/package/upgrade.sh" "$ROLLBACK_DIR" "$ROLLBACK_FLAG" "$CE_UPGRADE_DIR/status.json" "$SECRETS_FILE"' | sort > "$T/paths-code"
 grep -oE '/(etc|var)/[A-Za-z0-9_./<>-]+' "$DOC" | sed 's#/<backup-file>$##; s#[.]$##' | grep -vx /etc/clustereye | sort -u > "$T/paths-doc"
 run diff "$T/paths-code" "$T/paths-doc"; check "the same paths in document and code" $RC
 for c in '${NGINX_CONF}.bak.$(date' '${NGINX_CONF}.broken.$(date' '${NGINX_CONF}.kept.$(date' '${CE_UPGRADE_DIR}/nginx-includes-$(date' '${TLS_OLD_DIR}.old-$(date' 'discard="${TLS_DIR}.discard"' '${discard}-$(date'; do
@@ -230,6 +247,8 @@ says "exists, run \`upgrade.sh --recover\`"
 says "**Step 5 or 6 failed:** ClusterEye's database is unchanged. Remove the incomplete one, then begin again at step 5 or go to step 8."
 says "stop the API as in step 4, then exchange the databases back"
 says "begin again at step 5 with another backup. To use ClusterEye as it was, go to step 8."
+says "Exit code 3 means success here: the previous version runs again. 0 is success as well"
+says "After a power failure or a killed upgrade, the server finishes it or puts the previous version back by itself."
 says "You need it in step 6"; says "both main versions in step 3"; says "repeat step 7"; says "everything is as before step 7"
 n=0; for h in "Choose the backup" "Name the backup" "Compare the versions" "Stop the API" "Create a new database" "Load the backup" "Exchange the databases" "Start ClusterEye" "Delete the damaged database"; do
   n=$((n + 1)); OUT=""; grep -q "^\*\*$n\. $h" "$DOC"; check "restore step $n: $h" $?
