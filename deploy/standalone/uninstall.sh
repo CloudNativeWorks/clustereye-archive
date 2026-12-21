@@ -30,7 +30,7 @@ while [[ $# -gt 0 ]]; do
       echo ""
       echo "Default:             Remove binary, systemd unit, nginx config, journald drop-in"
       echo "                     Preserves: config, secrets, TLS, databases"
-      echo "--purge:             Also remove /etc/clustereye, /var/lib/clustereye, /var/log/clustereye, user/group, nginx config"
+      echo "--purge:             Also remove /etc/clustereye, /etc/nginx/clustereye (TLS), /var/lib/clustereye, /var/lib/clustereye-upgrade, /var/log/clustereye, user/group, nginx config"
       echo "--purge-db:          Also remove local PostgreSQL packages and data"
       echo "--purge-influxdb:    Also remove local InfluxDB packages and data"
       echo "--purge-clickhouse:  Also remove local ClickHouse packages and data (per-query metric store)"
@@ -52,6 +52,19 @@ fi
 log_info()  { printf "${GREEN}[INFO]${NC}  %s\n" "$*"; }
 log_warn()  { printf "${YELLOW}[WARN]${NC}  %s\n" "$*"; }
 log_err()   { printf "${RED}[ERR]${NC}   %s\n" "$*" >&2; }
+
+# Waits for automatic updates that hold apt's lock, instead of removing nothing.
+apt_get() {
+  local out rc=0
+  [[ -n "${APT_TOLD:-}" ]] || log_info "Running apt. If the automatic updates use it now, this waits for them, for up to 15 minutes"
+  APT_TOLD=1
+  out=$(DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=900 "$@" 2>&1 < /dev/null) || rc=$?
+  if grep -qE '^E: .*/var/(lib/dpkg|lib/apt|cache/apt)/.*lock' <<< "$out"; then
+    log_warn "apt could not run, because something else uses it:"
+    tail -n 5 <<< "$out"
+  fi
+  return "$rc"
+}
 
 # Root check
 if [[ $EUID -ne 0 ]]; then
@@ -97,10 +110,16 @@ fi
 rm -f /etc/nginx/conf.d/clustereye.conf
 rm -f /etc/nginx/conf.d/clustereye.conf.example
 rm -f /etc/nginx/conf.d/clustereye.conf.broken.*
+rm -f /etc/nginx/clustereye/nginx-*.inc
 if systemctl is-active --quiet nginx 2>/dev/null; then
   systemctl reload nginx 2>/dev/null || true
 fi
 log_info "Removed: nginx config"
+
+# install.sh may have set it, but an administrator too, and other sites can need it.
+if [[ "$(getsebool httpd_can_network_relay 2>/dev/null || true)" == *"--> on" ]]; then
+  log_info "The SELinux setting httpd_can_network_relay stays on. If no other site of this web server needs it: setsebool -P httpd_can_network_relay 0"
+fi
 
 # ── Remove journald drop-in ────────────────────────────────
 if [[ -f /etc/systemd/journald.conf.d/10-clustereye.conf ]]; then
@@ -118,10 +137,16 @@ if [[ "$PURGE" == "true" ]]; then
   log_info "Removed: /usr/share/clustereye (web assets)"
 
   rm -rf /etc/clustereye
-  log_info "Removed: /etc/clustereye (config, secrets, TLS)"
+  log_info "Removed: /etc/clustereye (config, secrets)"
+
+  rm -rf /etc/nginx/clustereye
+  log_info "Removed: /etc/nginx/clustereye (TLS)"
 
   rm -rf /var/lib/clustereye
   log_info "Removed: /var/lib/clustereye (state)"
+
+  rm -rf /var/lib/clustereye-upgrade
+  log_info "Removed: /var/lib/clustereye-upgrade (upgrade state, database backups)"
 
   rm -rf /var/log/clustereye
   log_info "Removed: /var/log/clustereye (logs)"
@@ -151,8 +176,8 @@ if [[ "$PURGE_DB" == "true" ]]; then
       sudo -u postgres psql -c "DROP DATABASE IF EXISTS clustereye;" 2>/dev/null || true
       sudo -u postgres psql -c "DROP ROLE IF EXISTS clustereye;" 2>/dev/null || true
     fi
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq postgresql postgresql-client 'postgresql-*' 'libpq*' 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq 2>/dev/null || true
+    apt_get purge -y -qq postgresql postgresql-client 'postgresql-*' 'libpq*' 2>/dev/null || true
+    apt_get autoremove -y -qq 2>/dev/null || true
   elif command -v dnf &>/dev/null; then
     dnf remove -y -q postgresql-server postgresql 2>/dev/null || true
   fi
@@ -209,8 +234,8 @@ DUMMY
     fi
 
     DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -f -qq 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq 2>/dev/null || true
+    apt_get install -y -f -qq 2>/dev/null || true
+    apt_get autoremove -y -qq 2>/dev/null || true
   elif command -v dnf &>/dev/null; then
     dnf remove -y -q 'influxdb*' 2>/dev/null || true
   fi
@@ -275,9 +300,9 @@ if [[ "$PURGE_CLICKHOUSE" == "true" ]]; then
   systemctl reset-failed clickhouse-server 2>/dev/null || true
 
   if command -v dpkg &>/dev/null; then
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq \
+    apt_get purge -y -qq \
       clickhouse-server clickhouse-client clickhouse-common-static 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq 2>/dev/null || true
+    apt_get autoremove -y -qq 2>/dev/null || true
   elif command -v dnf &>/dev/null; then
     dnf remove -y -q 'clickhouse-*' 2>/dev/null || true
   fi
@@ -318,6 +343,6 @@ fi
 echo ""
 log_info "ClusterEye has been uninstalled."
 if [[ "$PURGE" != "true" ]]; then
-  log_info "Config and data preserved in /etc/clustereye and /var/lib/clustereye"
+  log_info "Config and data preserved in /etc/clustereye and /var/lib/clustereye, TLS in /etc/nginx/clustereye/tls"
   log_info "To remove all data, re-run with: $0 --purge --yes-i-mean-it"
 fi

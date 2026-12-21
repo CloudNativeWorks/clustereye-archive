@@ -11,9 +11,11 @@ systemd::install() {
   local unit_content
   unit_content=$(cat "$template")
 
-  # Strip postgresql.service from After= if external
+  # The local PostgreSQL's service has another name on RHEL; none if external
   if [[ "${CE_POSTGRES}" == "external" ]]; then
     unit_content=$(echo "$unit_content" | sed 's/ postgresql\.service//')
+  else
+    unit_content=$(echo "$unit_content" | sed "s/ postgresql\.service/ ${CE_PG_SERVICE:-postgresql}.service/")
   fi
 
   # Strip influxdb.service from After= if not local
@@ -27,13 +29,7 @@ systemd::install() {
 
   systemctl daemon-reload
   systemctl enable "$SERVICE_NAME"
-  systemctl restart "$SERVICE_NAME"
-
-  # Wait for the service to start
-  sleep 2
-  if systemctl is-active --quiet "$SERVICE_NAME"; then
-    log::ok "Service $SERVICE_NAME started successfully"
-  else
-    log::warn "Service $SERVICE_NAME may not have started cleanly — check: journalctl -u $SERVICE_NAME"
-  fi
+  # verify::wait decides whether it works.
+  systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+  if verify::start_api; then log::ok "Service $SERVICE_NAME installed"; fi
 }

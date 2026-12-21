@@ -15,6 +15,87 @@ influxdb::setup() {
   esac
 }
 
+# As postgresql::choose_mode, for InfluxDB. --influxdb=none is always allowed.
+influxdb::choose_mode() {
+  local url="" org bucket
+  CE_INFLUXDB_KEEP=0
+  case "$CE_INFLUXDB" in
+    ""|local|external) ;;
+    none) return 0 ;;
+    *) die "Invalid --influxdb value: $CE_INFLUXDB (expected: local|external|none)" ;;
+  esac
+  if [[ -f "$SECRETS_FILE" ]]; then
+    { url=$(secrets::stored INFLUXDB_URL) && org=$(secrets::stored INFLUXDB_ORG) && bucket=$(secrets::stored INFLUXDB_BUCKET); } \
+      || secrets::die_unreadable
+  fi
+  case "$url" in ""|CHANGE_ME) CE_INFLUXDB="${CE_INFLUXDB:-local}"; return 0 ;; esac
+  # What _ensure_initial_setup writes.
+  if [[ "$url" == "$INFLUX_LOCAL_URL" && "${org:-clustereye}" == clustereye && "${bucket:-clustereye}" == clustereye ]]; then
+    CE_INFLUXDB="${CE_INFLUXDB:-local}"
+  else
+    secrets::stays_external InfluxDB influxdb "$CE_INFLUXDB" INFLUXDB_URL "$url"
+    CE_INFLUXDB=external
+  fi
+  if [[ "$CE_INFLUXDB" != external || ( -n "$CE_INFLUXDB_URL" && -n "$CE_INFLUXDB_TOKEN" ) ]]; then return 0; fi
+  [[ "$CE_INFLUXDB_OPTIONS" != 1 ]] \
+    || die "To change the InfluxDB settings of this server, give both --influxdb-url and --influxdb-token, and the other --influxdb options that you need. Without any of them the present settings stay. Nothing was changed"
+  CE_INFLUXDB_KEEP=1
+}
+
+# Before anything is installed: can the API use the external InfluxDB? See
+# external::warn in common.sh. Only an InfluxDB 2 that names its version is judged,
+# others answer in other ways. The question writes nothing.
+influxdb::check_external() {
+  local IDB_URL="$CE_INFLUXDB_URL" IDB_TOKEN="$CE_INFLUXDB_TOKEN" IDB_ORG="${CE_INFLUXDB_ORG:-clustereye}" IDB_BUCKET="${CE_INFLUXDB_BUCKET:-clustereye}"
+  local keep="${CE_INFLUXDB_KEEP:-0}" enabled="" shown out status
+  [[ "$CE_INFLUXDB" == external ]] || return 0
+  if [[ "$keep" == 1 ]]; then
+    { IDB_URL=$(secrets::stored INFLUXDB_URL) && IDB_TOKEN=$(secrets::stored INFLUXDB_TOKEN) && IDB_ORG=$(secrets::stored INFLUXDB_ORG) \
+        && IDB_BUCKET=$(secrets::stored INFLUXDB_BUCKET) && enabled=$(secrets::stored INFLUXDB_ENABLED); } || return 0
+  fi
+  if [[ "$enabled" == false || -z "$IDB_TOKEN" || "$IDB_TOKEN" == CHANGE_ME ]]; then return 0; fi
+  case "$IDB_URL" in ""|CHANGE_ME) return 0 ;; esac
+  log::step "Checking the external InfluxDB"
+  shown=$(sed 's#//[^/@]*@#//#' <<< "$IDB_URL" | plain_text)
+  if [[ ! "$IDB_URL" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^[:space:]]+$ ]]; then
+    external::refuse "$keep" "The InfluxDB address \"${shown}\" must begin with http:// or https://"
+    return 0
+  fi
+  export IDB_URL IDB_TOKEN IDB_ORG IDB_BUCKET
+  out=$(external::ask influxdb::_ask 2> /dev/null | tr -d '\r' | plain_text)
+  export -n IDB_URL IDB_TOKEN IDB_ORG IDB_BUCKET
+  status=$(sed -n '1s/^HTTP[^ ]* \([0-9][0-9][0-9]\).*/\1/p' <<< "$out")
+  if [[ -z "$status" ]]; then
+    out=$(grep -a '^curl:' <<< "$out" | tail -n 1 | sed 's#//[^/@ ]*@#//#g' || true)
+    external::warn "InfluxDB on ${shown} could not be reached: ${out:-no answer within 25 seconds}. ClusterEye works without it, but has no metrics until the API reaches it; it tries again by itself"
+  elif [[ "$status" == 200 && "$out" == *'"buckets"'* ]]; then
+    log::ok "InfluxDB on ${shown} accepts the token and has the bucket"
+  elif ! grep -qiE '^X-Influxdb-Version: *v?2\.' <<< "$out"; then
+    external::warn "InfluxDB on ${shown} could not be checked: it answers with HTTP ${status} and is not an InfluxDB 2 that this check knows. Without it ClusterEye has no metrics"
+  elif [[ "$status" == 401 ]]; then
+    external::refuse "$keep" "InfluxDB on ${shown} does not accept the token"
+  elif [[ "$status" == 404 && "$out" == *"organization name"* ]]; then
+    external::refuse "$keep" "InfluxDB on ${shown} has no organization \"$(plain_text <<< "$IDB_ORG")\" (--influxdb-org)"
+  elif [[ "$status" == 404 && "$out" == *bucket*"not found"* ]]; then
+    external::refuse "$keep" "InfluxDB on ${shown} has no bucket \"$(plain_text <<< "$IDB_BUCKET")\" (--influxdb-bucket), or the token may not read it"
+  else
+    external::warn "InfluxDB on ${shown} could not be checked: it answers with HTTP ${status}. Without it ClusterEye has no metrics"
+  fi
+}
+
+# For external::ask. Looks for the bucket; prints the answer with its headers. curl
+# reads the settings from stdin, and like the API uses no proxy of root's.
+influxdb::_ask() {
+  local v
+  for v in IDB_URL IDB_TOKEN IDB_ORG IDB_BUCKET; do
+    if [[ "${!v}" == *[[:cntrl:]]* ]]; then return 1; fi
+    printf -v "$v" '%s' "${!v//\\/\\\\}"; printf -v "$v" '%s' "${!v//\"/\\\"}"
+  done
+  printf '%s\n' "url = \"${IDB_URL%/}/api/v2/buckets\"" get 'data-urlencode = "limit=1"' "data-urlencode = \"org=${IDB_ORG}\"" \
+    "data-urlencode = \"name=${IDB_BUCKET}\"" "header = \"Authorization: Token ${IDB_TOKEN}\"" \
+    | curl -q -gsSi --noproxy '*' --proto '=http,https' --connect-timeout 10 --max-time 20 -K - 2>&1
+}
+
 influxdb::_install_local() {
   log::info "Installing local InfluxDB 2.x..."
 
@@ -44,7 +125,7 @@ influxdb::_ensure_package_installed() {
       if dpkg -s influxdb2 &>/dev/null 2>&1; then
         log::info "Cleaning up previous influxdb2 package state..."
         DEBIAN_FRONTEND=noninteractive dpkg --remove --force-remove-reinstreq influxdb2 2>/dev/null || true
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -f -qq 2>/dev/null || true
+        apt::get install -y -f -qq || true
       fi
 
       # Clean up stale repo/key files
@@ -61,8 +142,9 @@ influxdb::_ensure_package_installed() {
       echo "deb [signed-by=/etc/apt/keyrings/influxdata-archive.gpg] https://repos.influxdata.com/debian stable main" \
         > /etc/apt/sources.list.d/influxdata.list
 
-      apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/influxdata.list \
-        -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
+      apt::get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/influxdata.list \
+        -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" \
+        || apt::fail "The package list of repos.influxdata.com could not be read"
       apt::install influxdb2 influxdb2-cli
 
       # Verify install succeeded
@@ -278,7 +360,7 @@ influxdb::_ensure_initial_setup() {
 
   if [[ "$needs_setup" != "true" ]]; then
     log::info "InfluxDB already initialized, looking for a working token..."
-    existing_token=$(grep '^INFLUXDB_TOKEN=' "$SECRETS_FILE" 2>/dev/null | cut -d= -f2- || true)
+    existing_token=$(secrets::get INFLUXDB_TOKEN) || die "Cannot continue without $SECRETS_FILE"
     cli_token=$(influxdb::_cli_config_token)
 
     if influxdb::_token_valid "$existing_token"; then
@@ -345,6 +427,10 @@ influxdb::_ensure_initial_setup() {
 }
 
 influxdb::_configure_external() {
+  if [[ "${CE_INFLUXDB_KEEP:-0}" == 1 ]]; then
+    log::ok "The InfluxDB settings in $SECRETS_FILE stay as they are"
+    return 0
+  fi
   local url="${CE_INFLUXDB_URL:-CHANGE_ME}"
   local token="${CE_INFLUXDB_TOKEN:-CHANGE_ME}"
   local org="${CE_INFLUXDB_ORG:-clustereye}"
@@ -356,6 +442,6 @@ influxdb::_configure_external() {
     log::warn "External InfluxDB: placeholder values written to $SECRETS_FILE"
     log::warn "Update INFLUXDB_URL and INFLUXDB_TOKEN in $SECRETS_FILE before starting the service"
   else
-    log::ok "External InfluxDB configured (url=$url)"
+    log::ok "Settings of the external InfluxDB written (url=$(sed 's#//[^/@]*@#//#' <<< "$url" | plain_text))"
   fi
 }

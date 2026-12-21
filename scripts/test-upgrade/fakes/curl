@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The real curl, with https://archive.clustereye.com answered by the local
+# site (helpers.sh start_site). Archive URLs are logged to /run/ce-test/curl.log.
+args=()
+for a in "$@"; do
+  if [[ "$a" == https://archive.clustereye.com/* ]]; then
+    echo "$a" >> /run/ce-test/curl.log
+    a="http://127.0.0.1:9000/${a#https://archive.clustereye.com/}"
+  fi
+  args+=("$a")
+done
+exec /usr/bin/curl "${args[@]}"

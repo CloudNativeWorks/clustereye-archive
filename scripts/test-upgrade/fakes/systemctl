@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Fake systemctl. It really starts and stops two units:
+#   clustereye-api  /usr/local/bin/clustereye-api as user clustereye, restarted
+#                   after a crash like Restart=on-failure (but after 0.3 s, or
+#                   the seconds in /run/ce-test/restart-delay);
+#                   output goes to /run/ce-test/api.log
+#   nginx           the real nginx
+# The next <n> stops of the API fail while /run/ce-test/stop-fails holds <n>.
+# Every call is appended to /run/ce-test/systemctl.log. Other units and verbs
+# succeed and do nothing.
+set -uo pipefail
+S=/run/ce-test/systemd
+mkdir -p "$S"
+
+api_pid() { cat "$S/api.pid" 2>/dev/null; }
+api_up()  { local p; p=$(api_pid) && [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
+nginx_up() { local p; p=$(cat /run/nginx.pid 2>/dev/null) && [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
+# Waits up to 5 s for "<function>" to turn false.
+gone() { local i; for ((i = 0; i < 50; i++)); do "$1" || return 0; sleep 0.1; done; return 1; }
+
+if [[ "${1:-}" == __supervise ]]; then
+  cd /var/lib/clustereye || exit 1
+  n=0
+  while :; do
+    echo active > "$S/api.state"
+    runuser -u clustereye -- /usr/local/bin/clustereye-api
+    rc=$?
+    [[ $rc == 0 ]] && { echo inactive > "$S/api.state"; exit 0; }
+    echo activating > "$S/api.state"
+    sleep "$(cat /run/ce-test/restart-delay 2>/dev/null || echo 0.3)"
+    n=$((n + 1)); echo "$n" > "$S/api.restarts"
+  done
+fi
+
+echo "$*" >> /run/ce-test/systemctl.log
+
+verb="" unit="" quiet=0 prop="" value=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -q|--quiet) quiet=1 ;;
+    -p) prop="$2"; shift ;;
+    -p*) prop="${1#-p}" ;;
+    --property=*) prop="${1#*=}" ;;
+    --value) value=1 ;;
+    -*) ;;
+    *) if [[ -z "$verb" ]]; then verb="$1"; else unit="${unit:-${1%.service}}"; fi ;;
+  esac
+  shift
+done
+
+# As a service starts: without the caller's open files (the upgrade's lock) and
+# ignored signals.
+as_service() {
+  local fd
+  for fd in /proc/self/fd/*; do fd=${fd##*/}; if (( fd > 2 )); then exec {fd}>&-; fi; done
+  exec env --default-signal "$@"
+}
+
+start_api() {
+  api_up && return 0
+  echo 0 > "$S/api.restarts"
+  (as_service setsid "$0" __supervise) </dev/null >>/run/ce-test/api.log 2>&1 &
+  echo $! > "$S/api.pid"
+}
+stop_api() {
+  if api_up; then
+    kill -TERM -- "-$(api_pid)" 2>/dev/null
+    gone api_up || kill -KILL -- "-$(api_pid)" 2>/dev/null
+  fi
+  : > "$S/api.pid"; echo inactive > "$S/api.state"
+}
+start_nginx() { nginx_up || (as_service nginx); }
+stop_nginx()  { nginx_up || return 0; kill -TERM "$(cat /run/nginx.pid)"; gone nginx_up; }
+
+case "$verb:$unit" in
+  start:clustereye-api)   start_api ;;
+  stop:clustereye-api)
+    left=$(cat /run/ce-test/stop-fails 2>/dev/null || echo 0)
+    if (( left > 0 )); then echo $((left - 1)) > /run/ce-test/stop-fails; exit 1; fi
+    stop_api ;;
+  restart:clustereye-api) stop_api; start_api ;;
+  start:nginx)   start_nginx ;;
+  stop:nginx)    stop_nginx ;;
+  restart:nginx) stop_nginx; start_nginx ;;
+  reload:nginx)  nginx_up && nginx -t 2>/dev/null && kill -HUP "$(cat /run/nginx.pid)" ;;
+  is-active:*)
+    state=inactive
+    case "$unit" in
+      clustereye-api) api_up && state=$(cat "$S/api.state") ;;
+      nginx) nginx_up && state=active ;;
+    esac
+    [[ $quiet == 1 ]] || echo "$state"
+    [[ "$state" == active ]] || exit 3 ;;
+  show:clustereye-api)
+    [[ "$prop" == NRestarts ]] || exit 0
+    n=$(cat "$S/api.restarts" 2>/dev/null || echo 0)
+    if [[ $value == 1 ]]; then echo "$n"; else echo "NRestarts=$n"; fi ;;
+esac

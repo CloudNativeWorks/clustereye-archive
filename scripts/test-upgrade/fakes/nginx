@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The real nginx, except that its config test fails while
+# /run/ce-test/nginx-test-fails exists.
+if [[ "${1:-}" == -t && -e /run/ce-test/nginx-test-fails ]]; then
+  echo "nginx: [emerg] forced by the test" >&2
+  exit 1
+fi
+exec /usr/sbin/nginx "$@"

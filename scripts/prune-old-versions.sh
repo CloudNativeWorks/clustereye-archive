@@ -9,7 +9,8 @@
 #     order); remove the rest (incl. malformed dirs like 'vv1.0.11').
 #     The 'latest/' and 'windows/' dirs are left untouched.
 #   - downloads/api/v* and downloads/ui/v* : keep the newest KEEP versions
-#     (semver order); remove the rest.
+#     (semver order) and the pair of the newest customer release in
+#     updates/releases.json; remove the rest.
 #   - downloads/{api,ui}/LATEST : written with the newest remaining version.
 #   - releases.json       : truncate agent.releases to the kept versions.
 #   - agents/{linux,windows/mssql}/stable : keep only files for the current
@@ -44,9 +45,24 @@ done
 
 # 1b) Prune downloads/api/v* and downloads/ui/v* to the newest KEEP versions
 #     (semver order; these aren't tracked in releases.json).
-for base in downloads/api downloads/ui; do
+#     The API and UI of the newest customer release (first entry of
+#     updates/releases.json, newest first) are kept as well: the deploy builds
+#     the .ceupdate package from them. A missing or empty history keeps nothing.
+PUB="$(node -e '
+  const fs = require("fs");
+  let r = [];
+  try { r = JSON.parse(fs.readFileSync("updates/releases.json", "utf8")); } catch (e) {}
+  if (Array.isArray(r) && r[0]) console.log("api v" + r[0].api_version + "\nui v" + r[0].ui_version);
+')"
+for comp in api ui; do
+  base="downloads/$comp"
   [ -d "$base" ] || continue
+  pub="$(printf '%s\n' "$PUB" | awk -v c="$comp" '$1 == c { print $2 }')"
   ls -d "$base"/v* 2>/dev/null | sort -rV | tail -n +$((KEEP + 1)) | while read -r d; do
+    if [ -n "$pub" ] && [ "$(basename "$d")" = "$pub" ]; then
+      echo "  keep $d (published customer update)"
+      continue
+    fi
     echo "  rm $d"
     rm -rf "$d"
   done

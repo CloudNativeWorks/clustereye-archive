@@ -6,9 +6,10 @@ dirs::ensure() {
 
   install -d -m 0755 -o root -g root /usr/share/clustereye/web
   install -d -m 0750 -o clustereye -g clustereye /etc/clustereye
-  install -d -m 0755 -o root -g root /etc/clustereye/tls
+  install -d -m 0755 -o root -g root "$NGINX_INC_DIR" "$TLS_DIR"
   install -d -m 0750 -o clustereye -g clustereye /var/lib/clustereye
   install -d -m 0750 -o clustereye -g clustereye /var/log/clustereye
+  install -d -m 0755 -o root -g root "$CE_UPGRADE_DIR"
 
   log::ok "Directory structure ready"
 }
@@ -34,10 +35,11 @@ dirs::verify() {
   }
 
   _check_dir /etc/clustereye          "clustereye:clustereye" "750"
-  _check_dir /etc/clustereye/tls      "root:root"            "755"
+  _check_dir "$TLS_DIR"               "root:root"            "755"
   _check_dir /var/lib/clustereye      "clustereye:clustereye" "750"
   _check_dir /var/log/clustereye      "clustereye:clustereye" "750"
   _check_dir /usr/share/clustereye/web "root:root"            "755"
+  _check_dir "$CE_UPGRADE_DIR"        "root:root"            "755"
 
   if [[ $errors -gt 0 ]]; then
     die "Directory verification failed with $errors errors"

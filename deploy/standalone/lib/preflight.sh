@@ -57,22 +57,7 @@ preflight::check_systemd() {
 preflight::wait_for_apt() {
   [[ "$CE_OS_FAMILY" == "debian" ]] || return 0
 
-  local waited=0
-  while fuser /var/lib/dpkg/lock-frontend &>/dev/null 2>&1 || \
-        fuser /var/lib/apt/lists/lock &>/dev/null 2>&1 || \
-        fuser /var/lib/dpkg/lock &>/dev/null 2>&1; do
-    if [[ $waited -eq 0 ]]; then
-      log::info "Waiting for apt lock to be released..."
-    fi
-    sleep 2
-    waited=$((waited + 2))
-    if [[ $waited -ge 120 ]]; then
-      die "apt lock still held after 120s — check running apt/dpkg processes"
-    fi
-  done
-  if [[ $waited -gt 0 ]]; then
-    log::ok "apt lock released (waited ${waited}s)"
-  fi
+  apt::wait_for_lock
 
   # Fix broken influxdb2 package — its postrm calls systemctl disable
   # which fails if the service file was already removed
@@ -101,13 +86,13 @@ DUMMY
 
   # Fix any other broken/half-configured packages
   DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -f -qq 2>/dev/null || true
+  apt::get install -y -f -qq || { log::warn "apt could not repair the packages of this server:"; apt::show_output; }
 }
 
 preflight::refresh_apt() {
   [[ "$CE_OS_FAMILY" == "debian" ]] || return 0
   log::info "Refreshing apt index..."
-  apt-get update -qq 2>/dev/null || log::warn "apt-get update failed (continuing with stale cache)"
+  apt::get update -qq || { log::warn "apt-get update failed (continuing with stale cache):"; apt::show_output; }
 }
 
 preflight::install_tools() {

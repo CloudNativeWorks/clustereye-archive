@@ -22,6 +22,56 @@ clickhouse::setup() {
   esac
 }
 
+# As postgresql::choose_mode, for ClickHouse.
+clickhouse::choose_mode() {
+  local addr="" database user
+  CE_CLICKHOUSE_KEEP=0
+  case "$CE_CLICKHOUSE" in
+    ""|local|external) ;;
+    *) die "Invalid --clickhouse value: $CE_CLICKHOUSE (expected: local|external)" ;;
+  esac
+  if [[ -f "$SECRETS_FILE" ]]; then
+    { addr=$(secrets::stored CLICKHOUSE_ADDR) && database=$(secrets::stored CLICKHOUSE_DATABASE) \
+        && user=$(secrets::stored CLICKHOUSE_USERNAME); } || secrets::die_unreadable
+  fi
+  case "$addr" in ""|CHANGE_ME|CHANGE_ME:*) CE_CLICKHOUSE="${CE_CLICKHOUSE:-local}"; return 0 ;; esac
+  # What _ensure_user_and_schema writes.
+  if [[ "$addr" == 127.0.0.1:9000 && "${database:-clustereye}" == clustereye && "${user:-clustereye}" == clustereye ]]; then
+    CE_CLICKHOUSE="${CE_CLICKHOUSE:-local}"
+  else
+    secrets::stays_external ClickHouse clickhouse "$CE_CLICKHOUSE" CLICKHOUSE_ADDR "$addr"
+    CE_CLICKHOUSE=external
+  fi
+  if [[ "$CE_CLICKHOUSE" != external || ( -n "$CE_CLICKHOUSE_HOST" && -n "$CE_CLICKHOUSE_PASSWORD" ) ]]; then return 0; fi
+  [[ "$CE_CLICKHOUSE_OPTIONS" != 1 ]] \
+    || die "To change the ClickHouse settings of this server, give both --clickhouse-host and --clickhouse-password, and the other --clickhouse options that you need. Without any of them the present settings stay. Nothing was changed"
+  CE_CLICKHOUSE_KEEP=1
+}
+
+# Before anything is installed: does the external ClickHouse answer at all? A
+# warning at most, see external::warn in common.sh. Its login would need a client.
+clickhouse::check_external() {
+  local host="$CE_CLICKHOUSE_HOST" port="$CE_CLICKHOUSE_PORT" password="$CE_CLICKHOUSE_PASSWORD" database="${CE_CLICKHOUSE_DATABASE:-clustereye}" enabled="" shown
+  [[ "$CE_CLICKHOUSE" == external ]] || return 0
+  if [[ "${CE_CLICKHOUSE_KEEP:-0}" == 1 ]]; then
+    { host=$(secrets::stored CLICKHOUSE_ADDR) && password=$(secrets::stored CLICKHOUSE_PASSWORD) \
+        && database=$(secrets::stored CLICKHOUSE_DATABASE) && enabled=$(secrets::stored CLICKHOUSE_ENABLED); } || return 0
+    port="${host##*:}" host="${host%:*}"
+  fi
+  if [[ "$enabled" == false || -z "$password" || "$password" == CHANGE_ME ]]; then return 0; fi
+  case "$host" in ""|CHANGE_ME) return 0 ;; esac
+  log::step "Checking the external ClickHouse"
+  shown=$(plain_text <<< "${host}:${port}")
+  host="${host#[}" host="${host%]}"
+  if [[ "$host" =~ ^[A-Za-z0-9._:%-]+$ && "$port" =~ ^[0-9]{1,5}$ ]] \
+      && timeout -k 2 10 bash -c ': > "/dev/tcp/$1/$2"' check "$host" "$port" 2> /dev/null; then
+    log::ok "ClickHouse on ${shown} can be reached"
+  else
+    external::warn "ClickHouse on ${shown} could not be reached. ClusterEye works without it, but has no details of single queries until the API reaches it; it tries again by itself. The API needs the port of the native protocol without TLS, usually 9000"
+  fi
+  log::info "The database \"$(plain_text <<< "${database:-clustereye}")\" must already exist there. That and the login are not checked here"
+}
+
 clickhouse::_install_local() {
   log::info "Installing local ClickHouse ${CH_VERSION_PIN} LTS..."
 
@@ -88,7 +138,7 @@ clickhouse::_ensure_package_installed() {
 
   case "$CE_OS_FAMILY" in
     debian)
-      apt-get install -y -qq apt-transport-https ca-certificates gnupg dirmngr curl >/dev/null
+      apt::install apt-transport-https ca-certificates gnupg dirmngr curl
 
       if [[ ! -s /usr/share/keyrings/clickhouse-keyring.gpg ]]; then
         clickhouse::_fetch_repo_key "$CH_REPO_KEY_ID" \
@@ -99,21 +149,17 @@ clickhouse::_ensure_package_installed() {
         > /etc/apt/sources.list.d/clickhouse.list
 
       # NO_PUBKEY can surface when the repo rotates its key — fetch + retry once.
-      if ! apt-get update -qq 2>/tmp/_ch_apt_err; then
+      if ! apt::get update -qq; then
         local missing
-        missing=$(grep -oE 'NO_PUBKEY [0-9A-F]+' /tmp/_ch_apt_err | awk '{print $2}' | head -1 || true)
-        if [[ -n "$missing" ]]; then
-          log::warn "Missing key $missing — fetching"
-          # Drop the old keyring: it may be in keybox format (unreadable by apt)
-          # or simply stale after a repo key rotation.
-          rm -f /usr/share/keyrings/clickhouse-keyring.gpg
-          clickhouse::_fetch_repo_key "$missing" || die "ClickHouse repo key $missing fetch failed"
-          apt-get update -qq
-        else
-          cat /tmp/_ch_apt_err >&2; die "apt-get update failed"
-        fi
+        missing=$(grep -oE 'NO_PUBKEY [0-9A-F]+' <<< "$APT_OUT" | awk '{print $2}' | head -1 || true)
+        [[ -n "$missing" ]] || apt::fail "apt-get update failed"
+        log::warn "Missing key $missing — fetching"
+        # Drop the old keyring: it may be in keybox format (unreadable by apt)
+        # or simply stale after a repo key rotation.
+        rm -f /usr/share/keyrings/clickhouse-keyring.gpg
+        clickhouse::_fetch_repo_key "$missing" || die "ClickHouse repo key $missing fetch failed"
+        apt::get update -qq || apt::fail "apt-get update failed"
       fi
-      rm -f /tmp/_ch_apt_err
 
       # Pin to the latest available 24.8.x patch.
       local ch_ver
@@ -124,7 +170,7 @@ clickhouse::_ensure_package_installed() {
       [[ -n "$ch_ver" ]] || die "No ${CH_VERSION_PIN}.x version found in the ClickHouse APT repo"
       log::info "Target ClickHouse version: ${ch_ver}"
 
-      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+      apt::install \
         "clickhouse-server=${ch_ver}" \
         "clickhouse-client=${ch_ver}" \
         "clickhouse-common-static=${ch_ver}"
@@ -139,9 +185,9 @@ enabled=1
 gpgcheck=0
 REPO
         local ch_ver
-        # Consume all input (no early `exit`) to avoid a SIGPIPE on dnf under pipefail.
+        # dnf lists the oldest first, unlike apt-cache madison.
         ch_ver=$(dnf --showduplicates list clickhouse-server 2>/dev/null \
-          | awk -v v="${CH_VERSION_PIN}" '$2 ~ v"\\." && !f{ver=$2; f=1} END{print ver}')
+          | awk -v v="${CH_VERSION_PIN}." 'index($2, v) == 1 { print $2 }' | sort -V | tail -n 1)
         [[ -n "$ch_ver" ]] || die "No ${CH_VERSION_PIN}.x version found in the ClickHouse RPM repo"
         log::info "Target ClickHouse version: ${ch_ver}"
 
@@ -174,7 +220,7 @@ clickhouse::_ensure_user_and_schema() {
   local password sha_hex
   # Re-use a previously-written password when present so re-runs stay
   # idempotent (the password lives in secrets.env after first install).
-  password=$(grep '^CLICKHOUSE_PASSWORD=' /etc/clustereye/secrets.env 2>/dev/null | cut -d= -f2- || true)
+  password=$(secrets::get CLICKHOUSE_PASSWORD) || die "Cannot continue without $SECRETS_FILE"
   if [[ -z "$password" ]]; then
     password=$(rand_hex 16)
   fi
@@ -228,6 +274,10 @@ XML
 }
 
 clickhouse::_configure_external() {
+  if [[ "${CE_CLICKHOUSE_KEEP:-0}" == 1 ]]; then
+    log::ok "The ClickHouse settings in $SECRETS_FILE stay as they are"
+    return 0
+  fi
   local addr="${CE_CLICKHOUSE_HOST:-CHANGE_ME}:${CE_CLICKHOUSE_PORT:-9000}"
   if [[ "${CE_CLICKHOUSE_HOST:-}" == "" ]]; then
     addr="CHANGE_ME:9000"
@@ -242,6 +292,6 @@ clickhouse::_configure_external() {
     log::warn "External ClickHouse: placeholder values written to $SECRETS_FILE"
     log::warn "Update CLICKHOUSE_ADDR and CLICKHOUSE_PASSWORD in $SECRETS_FILE before starting the service"
   else
-    log::ok "External ClickHouse configured (addr=$addr)"
+    log::ok "Settings of the external ClickHouse written (addr=$(plain_text <<< "$addr"))"
   fi
 }

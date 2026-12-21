@@ -10,7 +10,7 @@ grpc_send_timeout             365d;
 
 # Security headers (CSP, frame, sniffing, referrer, HSTS). Re-included in
 # every location below that sets its own add_header — see that file.
-include /etc/clustereye/nginx-security-headers.inc;
+include /etc/nginx/clustereye/nginx-security-headers.inc;
 
 client_max_body_size 50m;
 
@@ -120,20 +120,20 @@ location @api {
 location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
     expires 1y;
     add_header Cache-Control "public, immutable";
-    include /etc/clustereye/nginx-security-headers.inc;
+    include /etc/nginx/clustereye/nginx-security-headers.inc;
     try_files $uri =404;
 }
 
 # config.js is rendered per install and must not be cached for a year.
 location = /config.js {
     add_header Cache-Control "no-cache" always;
-    include /etc/clustereye/nginx-security-headers.inc;
+    include /etc/nginx/clustereye/nginx-security-headers.inc;
     try_files $uri =404;
 }
 
 location = /index.html {
     add_header Cache-Control "no-cache, no-store, must-revalidate" always;
-    include /etc/clustereye/nginx-security-headers.inc;
+    include /etc/nginx/clustereye/nginx-security-headers.inc;
     try_files $uri =404;
 }
 

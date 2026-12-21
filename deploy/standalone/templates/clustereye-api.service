@@ -38,6 +38,10 @@ AmbientCapabilities=
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=clustereye-api
+# Older API versions log about 5,200 lines at a start; with journald's limit for
+# all services the reason why the API does not start can be among what is dropped.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=20000
 LimitNOFILE=65536
 
 [Install]

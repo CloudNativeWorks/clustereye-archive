@@ -1,0 +1,14 @@
+# Tables whose rows the database backup leaves out (lib/backup.sh); their
+# definitions stay in. One name per line, in schema public, for bulk history
+# that grows to most of the database. Every table not listed is backed up.
+# Never list a table holding settings, users, credentials, audit records or
+# alarms, a partitioned table, or one that a foreign key of another table
+# refers to: the backup could then not be restored.
+# Not only history: the API shows a query anomaly of its C2 engine only with a
+# row here (C2GateCond). After a restore into a new database those found earlier
+# stay hidden until they are evaluated again.
+query_v2_shadow_evaluations
+baseline_shadow_evaluations
+baseline_shadow_cycle_counters
+query_v2_shadow_cycle_counters
+postgres_missing_index_snapshots

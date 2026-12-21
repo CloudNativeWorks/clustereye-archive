@@ -19,6 +19,7 @@ SRV_PID=$!
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$PORT/downloads/api/LATEST" >/dev/null 2>&1 && break; sleep 0.1; done
 
 export ARCHIVE_BASE_URL="http://127.0.0.1:$PORT"
+export CE_TESTING=1   # honours CE_VERSIONS_FILE and CE_WEB_CONFIG
 FAIL=0
 check() { # name, ok(0/1)
   if [[ "$2" == 0 ]]; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
@@ -29,6 +30,7 @@ run() {
   ( log::info() { :; }; log::ok() { :; }; log::step() { :; }
     log::err() { echo "ERR: $*" >&2; }; log::warn() { :; }
     die() { echo "ERR: $*" >&2; exit 1; }
+    CE_UPGRADE_DIR="$TMP/state"
     # shellcheck source=/dev/null
     source "$ROOT/deploy/standalone/lib/download.sh" || exit 99
     "$@" )

@@ -19,7 +19,7 @@ secrets::generate() {
   api_secret=$(rand_hex 16)
   encryption_key=$(rand_hex 16)
 
-  cat > "${SECRETS_FILE}.tmp" <<EOF
+  write_as_clustereye "$SECRETS_FILE" 0600 <<EOF || die "Failed to write $SECRETS_FILE"
 # ClusterEye API Secrets
 # Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 # WARNING: Do not share or commit this file.
@@ -58,10 +58,6 @@ CLICKHOUSE_USERNAME=clustereye
 CLICKHOUSE_PASSWORD=
 EOF
 
-  chmod 0600 "${SECRETS_FILE}.tmp" || die "Failed to set permissions on secrets file"
-  chown clustereye:clustereye "${SECRETS_FILE}.tmp" || die "Failed to set ownership on secrets file"
-  mv -f "${SECRETS_FILE}.tmp" "$SECRETS_FILE" || die "Failed to install secrets file"
-
   log::ok "Secrets generated: $SECRETS_FILE"
 }
 
@@ -69,23 +65,23 @@ EOF
 secrets::write_db_fields() {
   local host="$1" port="$2" user="$3" password="$4" dbname="$5" sslmode="$6"
 
-  _secrets_update_field "DB_HOST" "$host"
-  _secrets_update_field "DB_PORT" "$port"
-  _secrets_update_field "DB_USER" "$user"
-  _secrets_update_field "DB_PASSWORD" "$password"
-  _secrets_update_field "DB_NAME" "$dbname"
-  _secrets_update_field "DB_SSLMODE" "$sslmode"
+  secrets::set "DB_HOST" "$host"
+  secrets::set "DB_PORT" "$port"
+  secrets::set "DB_USER" "$user"
+  secrets::set "DB_PASSWORD" "$password"
+  secrets::set "DB_NAME" "$dbname"
+  secrets::set "DB_SSLMODE" "$sslmode"
 }
 
 # Update InfluxDB fields in secrets.env
 secrets::write_influxdb_fields() {
   local url="$1" token="$2" org="$3" bucket="$4" enabled="$5"
 
-  _secrets_update_field "INFLUXDB_URL" "$url"
-  _secrets_update_field "INFLUXDB_TOKEN" "$token"
-  _secrets_update_field "INFLUXDB_ORG" "$org"
-  _secrets_update_field "INFLUXDB_BUCKET" "$bucket"
-  _secrets_update_field "INFLUXDB_ENABLED" "$enabled"
+  secrets::set "INFLUXDB_URL" "$url"
+  secrets::set "INFLUXDB_TOKEN" "$token"
+  secrets::set "INFLUXDB_ORG" "$org"
+  secrets::set "INFLUXDB_BUCKET" "$bucket"
+  secrets::set "INFLUXDB_ENABLED" "$enabled"
 }
 
 # Update ClickHouse fields in secrets.env (per-query metric store).
@@ -95,21 +91,79 @@ secrets::write_influxdb_fields() {
 secrets::write_clickhouse_fields() {
   local addr="$1" database="$2" username="$3" password="$4" enabled="$5"
 
-  _secrets_update_field "CLICKHOUSE_ADDR" "$addr"
-  _secrets_update_field "CLICKHOUSE_DATABASE" "$database"
-  _secrets_update_field "CLICKHOUSE_USERNAME" "$username"
-  _secrets_update_field "CLICKHOUSE_PASSWORD" "$password"
-  _secrets_update_field "CLICKHOUSE_ENABLED" "$enabled"
+  secrets::set "CLICKHOUSE_ADDR" "$addr"
+  secrets::set "CLICKHOUSE_DATABASE" "$database"
+  secrets::set "CLICKHOUSE_USERNAME" "$username"
+  secrets::set "CLICKHOUSE_PASSWORD" "$password"
+  secrets::set "CLICKHOUSE_ENABLED" "$enabled"
 }
 
-_secrets_update_field() {
-  local key="$1" value="$2"
-  # Escape sed special characters in value
-  local escaped_value
-  escaped_value=$(printf '%s' "$value" | sed -e 's/[|&/\]/\\&/g')
-  if grep -q "^${key}=" "$SECRETS_FILE" 2>/dev/null; then
-    sed -i "s|^${key}=.*|${key}=${escaped_value}|" "$SECRETS_FILE"
-  else
-    echo "${key}=${value}" >> "$SECRETS_FILE"
+# secrets.env belongs to the unprivileged clustereye user, so it is read and
+# written only as that user, and parsed, never sourced: a link, a FIFO or a
+# $(command) planted in it must not reach root.
+secrets::_read() {
+  read_as clustereye 1048576 10 cat -- "$SECRETS_FILE" \
+    || { log::err "Could not read $SECRETS_FILE as user clustereye"; return 1; }
+}
+
+# Prints the raw value after the first "=", without one pair of surrounding
+# quotes. The last assignment wins, as in systemd. Nothing for a missing key;
+# returns 1 when the file cannot be read.
+secrets::get() {
+  local key="$1" content line value=""
+  content=$(secrets::_read) || return 1
+  while IFS= read -r line; do
+    if [[ "$line" == "${key}="* ]]; then value="${line#*=}"; fi
+  done <<< "$content"
+  if [[ ${#value} -ge 2 && ( "$value" == \"*\" || "$value" == \'*\' ) ]]; then
+    value="${value:1:${#value}-2}"
   fi
+  printf '%s\n' "$value"
+}
+
+# Prints a value as systemd gives it to the API: without spaces around it and one
+# pair of quotes. Returns 1 when the file cannot be read.
+secrets::stored() { # <key>
+  local v
+  v=$(secrets::get "$1") || return 1
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  if [[ ${#v} -ge 2 && ( "$v" == \"*\" || "$v" == \'*\' ) ]]; then v="${v:1:${#v}-2}"; fi
+  printf '%s\n' "$v"
+}
+
+secrets::die_unreadable() {
+  log::err "$SECRETS_FILE must belong to the user clustereye. After a restore, or an edit as root, run:"
+  getent passwd clustereye > /dev/null \
+    || log::err "  useradd --system --user-group --home-dir /var/lib/clustereye --shell /usr/sbin/nologin clustereye"
+  log::err "  chown -h clustereye:clustereye ${SECRETS_FILE%/*} $SECRETS_FILE"
+  die "The settings of this server could not be read, so nothing was changed"
+}
+
+# For a second run of install.sh, when the stored settings are not those that it
+# writes for a service it installs on this server: they stay, and replacing them
+# by a new, empty service is refused.
+secrets::stays_external() { # <name> <option> <its value> <key> <its value>
+  local shown
+  shown=$(sed 's#//[^/@]*@#//#' <<< "$5" | plain_text)   # no password of a URL
+  if [[ "$3" == local ]]; then
+    log::err "This server uses the $1 on ${shown} ($4 in $SECRETS_FILE), which install.sh did not set up here."
+    log::err "--$2=local would install a new, empty one here and use that one instead."
+    log::err "To keep the present one, leave out --$2=local. If you do want a new one, first make $4= empty in that file."
+    die "Nothing was changed"
+  fi
+  [[ -n "$3" ]] || log::info "This server uses the external $1 on ${shown}, and that stays so"
+}
+
+# secrets::set <KEY> <value>: replaces or appends one value, atomically, and
+# keeps every other line.
+secrets::set() {
+  local key="$1" value="$2" content line out="" found=0
+  content=$(secrets::_read) || return 1
+  while IFS= read -r line; do
+    if [[ "$line" == "${key}="* ]]; then line="${key}=${value}"; found=1; fi
+    out+="${line}"$'\n'
+  done <<< "$content"
+  if [[ $found == 0 ]]; then out+="${key}=${value}"$'\n'; fi
+  printf '%s' "$out" | write_as_clustereye "$SECRETS_FILE" 0600 \
+    || { log::err "Could not write $SECRETS_FILE as user clustereye"; return 1; }
 }

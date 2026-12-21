@@ -9,6 +9,7 @@ readonly API_RELEASE_BASE="${ARCHIVE_BASE_URL}/downloads/api"
 readonly UI_RELEASE_BASE="${ARCHIVE_BASE_URL}/downloads/ui"
 readonly BINARY_DEST="/usr/local/bin/clustereye-api"
 readonly FRONTEND_DEST="/usr/share/clustereye/web"
+readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?$'
 
 # Prints the newest published version (bare, no "v") of <api|ui>, read from the
 # single-line LATEST file the archive publishes next to the version directories.
@@ -25,7 +26,7 @@ download::resolve_latest() (
     version=$(printf '%s\n' "$out" | head -n 1 | tr -d '[:space:]')
   fi
   version="${version#v}"
-  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?$ ]]; then
+  if [[ ! "$version" =~ $VERSION_PATTERN ]]; then
     echo "[ERR]  could not resolve latest ${comp} version; pass --${comp}-version=<ver> (looked at ${url})" >&2
     return 1
   fi
@@ -33,29 +34,78 @@ download::resolve_latest() (
 )
 
 # Path of the marker install.sh / upgrade.sh write after a successful run
-# (lines "api=<ver>" and "ui=<ver>"). Overridable for tests.
-download::_versions_file() { printf '%s\n' "${CE_VERSIONS_FILE:-/etc/clustereye/installed-versions}"; }
+# (lines "api=<ver>" and "ui=<ver>").
+download::_versions_file() {
+  if [[ "${CE_TESTING:-}" == 1 && -n "${CE_VERSIONS_FILE:-}" ]]; then
+    printf '%s\n' "$CE_VERSIONS_FILE"
+  else
+    printf '%s\n' "${CE_UPGRADE_DIR}/installed-versions"
+  fi
+}
 
-# Prints the recorded installed version of <api|ui>, or nothing when unknown.
+# Prints the version of <api|ui> from marker text on stdin, if well formed.
+download::_marker_value() {
+  local v
+  v=$(grep -E "^$1=" | head -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)
+  if [[ "$v" =~ $VERSION_PATTERN ]]; then printf '%s' "$v"; fi
+}
+
+# Prints the installed version of <api|ui>, or nothing when unknown. Only
+# root-owned sources: the marker, then the version stamp in the API binary
+# (read, never executed; old releases have none) or the installed config.js.
 download::installed_version() {
-  local f v
+  local f v="" cfg="${FRONTEND_DEST}/config.js"
   f=$(download::_versions_file)
-  [[ -r "$f" ]] || return 0
-  v=$(grep -E "^$1=" "$f" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)
-  [[ "$v" == "unknown" ]] && v=""
-  printf '%s' "$v"
+  if [[ -f "$f" ]]; then v=$(download::_marker_value "$1" < "$f"); fi
+  if [[ -z "$v" && "$1" == api ]]; then
+    v=$(LC_ALL=C grep -aoE 'buildinfo\.Version=[0-9]+\.[0-9]+\.[0-9]+' "$BINARY_DEST" 2>/dev/null | head -n 1 | cut -d= -f2 || true)
+  elif [[ -z "$v" ]]; then
+    if [[ "${CE_TESTING:-}" == 1 ]]; then cfg="${CE_WEB_CONFIG:-$cfg}"; fi
+    v=$(grep -oP "VERSION:\s*'\K[^']*" "$cfg" 2>/dev/null | head -n 1 || true)
+  fi
+  if [[ "$v" =~ $VERSION_PATTERN ]]; then printf '%s' "$v"; fi
+}
+
+# Prints what the marker of earlier versions says. It lies in /etc/clustereye,
+# so the unprivileged user can forge it: show it or use it to refuse, but never
+# record it as the installed version.
+download::hinted_version() {
+  local old=/etc/clustereye/installed-versions text
+  [[ -e "$old" ]] || return 0
+  text=$(read_as clustereye 4096 10 cat -- "$old" 2>/dev/null) || return 0
+  download::_marker_value "$1" <<< "$text"
 }
 
 # Records the installed versions: download::write_installed_versions <api> <ui>.
 # An empty value is written as "unknown".
 download::write_installed_versions() {
-  local f tmp
+  download::prepare_installed_versions "$@" && download::commit_installed_versions
+}
+
+# The same in two steps: the second needs no disk space.
+download::prepare_installed_versions() {
+  local f
   f=$(download::_versions_file)
-  mkdir -p "$(dirname "$f")"
-  tmp="${f}.tmp.$$"
-  printf 'api=%s\nui=%s\n' "${1:-unknown}" "${2:-unknown}" > "$tmp"
-  chmod 0644 "$tmp"
-  mv -f "$tmp" "$f"
+  install -d -m 0755 "$(dirname "$f")" \
+    && printf 'api=%s\nui=%s\n' "${1:-unknown}" "${2:-unknown}" > "${f}.new" \
+    && chmod 0644 "${f}.new" && sync -- "${f}.new"
+}
+download::commit_installed_versions() {
+  local f
+  f=$(download::_versions_file)
+  mv -f "${f}.new" "$f"
+}
+
+# True when a binary's stamp says exactly this version: 1.6.8 is not 1.6.82.
+# The binary is read, never executed.
+download::is_api_version() { # <binary> <version>
+  local v="${2//./\\.}"
+  LC_ALL=C grep -qaE "buildinfo\.Version=${v//+/\\+}([^0-9A-Za-z.+-]|\$)" "$1"
+}
+
+# The same for a UI directory.
+download::is_ui_version() { # <directory> <version>
+  [[ "$(verify::_version "$(cat "$1/version.json" 2>/dev/null || true)")" == "$2" ]]
 }
 
 # Replaces an empty or "latest" CE_API_VERSION / CE_UI_VERSION with the
@@ -92,13 +142,12 @@ download::plan_upgrade() {
     [[ -n "$CE_UI_VERSION" ]] || return 1
   fi
   if [[ $bare == 1 && "${CE_ASSUME_YES:-0}" != 1 ]]; then
-    # Installed versions come from the marker written by install.sh/upgrade.sh;
-    # the API binary is never executed here. Without a marker the API version
-    # is "unknown" (the UI falls back to config.js).
-    local cfg="${CE_WEB_CONFIG:-/usr/share/clustereye/web/config.js}" ui_inst="" api_inst=""
+    # The API binary is never executed to find its version.
+    local ui_inst="" api_inst=""
     api_inst=$(download::installed_version api)
     ui_inst=$(download::installed_version ui)
-    [[ -n "$ui_inst" ]] || ui_inst=$(grep -oP "VERSION:\s*'\K[^']*" "$cfg" 2>/dev/null | head -1 || true)
+    [[ -n "$api_inst" ]] || api_inst=$(download::hinted_version api)
+    [[ -n "$ui_inst" ]] || ui_inst=$(download::hinted_version ui)
     echo "Latest available: api ${CE_API_VERSION}, ui ${CE_UI_VERSION}" >&2
     echo "Installed:        api ${api_inst:-unknown}, ui ${ui_inst:-unknown}" >&2
     echo "Nothing was changed. Re-run with --yes to upgrade to these versions, or pass --api-version=<ver> / --ui-version=<ver>." >&2
@@ -108,24 +157,41 @@ download::plan_upgrade() {
 
 download::fetch() {
   log::step "Downloading ClusterEye artifacts"
-  download::_fetch_api
-  download::_fetch_ui
-  log::ok "All artifacts downloaded"
-}
-
-# Verify a downloaded file against a published .sha256 sidecar.
-# A missing sidecar is not fatal — older mirrored versions may not have one.
-download::_verify_sha256() {
-  local file="$1" sum_url="$2" expected actual
-  expected=$(curl -fsSL --retry 2 "$sum_url" 2>/dev/null | awk '{print $1}') || return 0
-  [[ -n "$expected" ]] || return 0
-  actual=$(sha256sum "$file" | awk '{print $1}')
-  [[ "$actual" == "$expected" ]]
-}
-
-download::_fetch_api() {
+  # On every way out, also a signal. Only after a power failure they stay until the
+  # next run.
+  trap download::_drop_staged EXIT
+  # Both first: a download that fails leaves an installed server as it was.
   download::_stage_api
+  download::_stage_ui
+  # The record of an earlier installation. Until this one is complete, the
+  # installed files tell their versions themselves.
+  rm -f "$(download::_versions_file)"
   download::_install_staged_api
+  download::_install_staged_ui
+  trap - EXIT
+}
+
+download::_drop_staged() {
+  rm -rf -- "${BINARY_DEST}.new" "${FRONTEND_DEST}.new" ${DOWNLOAD_TMP:+"$DOWNLOAD_TMP"}
+}
+
+# Verify a downloaded file against a published .sha256 sidecar. Returns 1, with
+# the reason printed, unless they match. Older mirrored versions may have no
+# sidecar: only a real 404 counts as that.
+download::_verify_sha256() {
+  local file="$1" sum_url="$2" reply code expected
+  reply=$(curl -sSL --retry 2 -w '\n%{http_code}' "$sum_url") \
+    || { log::err "Could not download the checksum ${sum_url}"; return 1; }
+  code="${reply##*$'\n'}"
+  if [[ "$code" == 404 ]]; then
+    log::warn "No checksum is published at ${sum_url}; the download was not verified"
+    return 0
+  fi
+  [[ "$code" == 200 ]] || { log::err "Could not download the checksum ${sum_url} (HTTP ${code})"; return 1; }
+  expected=$(awk 'NR == 1 { print $1 }' <<< "$reply")
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { log::err "Malformed checksum at ${sum_url}"; return 1; }
+  [[ "$(sha256sum < "$file" | cut -d' ' -f1)" == "$expected" ]] \
+    || { log::err "Checksum mismatch: the download does not match ${sum_url}"; return 1; }
 }
 
 # Downloads and verifies the API binary to ${BINARY_DEST}.new without touching
@@ -139,10 +205,11 @@ download::_stage_api() {
   # Fall back to the plain binary for versions mirrored before that change.
   local workdir
   workdir=$(mktemp -d)
+  DOWNLOAD_TMP="$workdir"
 
   if curl -fL --retry 3 --retry-delay 2 -o "$workdir/clustereye-api.gz" "${base}/clustereye-api.gz"; then
     download::_verify_sha256 "$workdir/clustereye-api.gz" "${base}/clustereye-api.gz.sha256" || {
-      rm -rf "$workdir"; die "Checksum mismatch for clustereye-api.gz"; }
+      rm -rf "$workdir"; die "clustereye-api.gz could not be verified"; }
 
     if ! gzip -dc "$workdir/clustereye-api.gz" > "${BINARY_DEST}.new"; then
       rm -rf "$workdir"
@@ -150,8 +217,12 @@ download::_stage_api() {
     fi
 
     download::_verify_sha256 "${BINARY_DEST}.new" "${base}/clustereye-api.sha256" || {
-      rm -f "${BINARY_DEST}.new"; rm -rf "$workdir"; die "Checksum mismatch for clustereye-api"; }
-  elif ! curl -fL --retry 3 --retry-delay 2 -o "${BINARY_DEST}.new" "${base}/clustereye-api"; then
+      rm -f "${BINARY_DEST}.new"; rm -rf "$workdir"; die "clustereye-api could not be verified"; }
+  elif curl -fL --retry 3 --retry-delay 2 -o "${BINARY_DEST}.new" "${base}/clustereye-api"; then
+    log::warn "clustereye-api.gz could not be downloaded; using the uncompressed binary instead"
+    download::_verify_sha256 "${BINARY_DEST}.new" "${base}/clustereye-api.sha256" || {
+      rm -f "${BINARY_DEST}.new"; rm -rf "$workdir"; die "clustereye-api could not be verified"; }
+  else
     rm -rf "$workdir"
     die "Failed to download API binary from ${base}/clustereye-api[.gz]"
   fi
@@ -159,7 +230,8 @@ download::_stage_api() {
   rm -rf "$workdir"
 
   chmod 0755 "${BINARY_DEST}.new"
-  log::ok "API binary v${CE_API_VERSION} downloaded and verified"
+  # Not "verified": _verify_sha256 warns and accepts when no checksum exists.
+  log::ok "API binary v${CE_API_VERSION} downloaded"
 }
 
 download::_install_staged_api() {
@@ -168,25 +240,50 @@ download::_install_staged_api() {
   log::ok "API binary installed: $BINARY_DEST (v${CE_API_VERSION})"
 }
 
-download::_fetch_ui() {
+# Downloads and verifies the UI to ${FRONTEND_DEST}.new without touching the
+# installed one, so a failed download leaves the current UI in place.
+download::_stage_ui() {
   local url="${UI_RELEASE_BASE}/v${CE_UI_VERSION}/clustereye.tar.gz"
   local workdir
   workdir=$(mktemp -d)
+  DOWNLOAD_TMP="$workdir"
   log::info "Downloading UI assets v${CE_UI_VERSION}..."
 
   if ! curl -fL --retry 3 --retry-delay 2 -o "$workdir/clustereye.tar.gz" "$url"; then
     rm -rf "$workdir"
     die "Failed to download UI assets from $url"
   fi
+  download::_verify_sha256 "$workdir/clustereye.tar.gz" "${url}.sha256" || {
+    rm -rf "$workdir"; die "clustereye.tar.gz could not be verified"; }
 
-  # Clean previous contents
-  find "$FRONTEND_DEST" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+  download::_unpack_ui "$workdir/clustereye.tar.gz"
+  rm -rf "$workdir"
+  log::ok "UI assets v${CE_UI_VERSION} downloaded"
+}
 
-  if ! tar -xzf "$workdir/clustereye.tar.gz" -C "$FRONTEND_DEST" --strip-components=0; then
-    rm -rf "$workdir"
+# Unpacks a UI tarball to ${FRONTEND_DEST}.new, replacing an earlier leftover.
+download::_unpack_ui() {
+  local new="${FRONTEND_DEST}.new"
+  rm -rf "$new"
+  install -d -m 0755 "$new"
+  if ! tar -xzf "$1" -C "$new"; then
+    rm -rf "$new"
     die "Failed to extract UI assets"
   fi
-  chown -R root:root "$FRONTEND_DEST"
-  rm -rf "$workdir"
+  chown -R root:root "$new"
+}
+
+# Swaps the staged UI in by renaming; the old one goes back if that fails.
+download::_install_staged_ui() {
+  local old="${FRONTEND_DEST}.old"
+  rm -rf "$old"
+  if [[ -e "$FRONTEND_DEST" ]]; then
+    mv -T "$FRONTEND_DEST" "$old" || die "Could not move the current UI aside"
+  fi
+  if ! mv -T "${FRONTEND_DEST}.new" "$FRONTEND_DEST"; then
+    if [[ -e "$old" ]]; then mv -T "$old" "$FRONTEND_DEST"; fi
+    die "Could not install the new UI"
+  fi
+  rm -rf "$old"
   log::ok "UI assets installed: $FRONTEND_DEST (v${CE_UI_VERSION})"
 }

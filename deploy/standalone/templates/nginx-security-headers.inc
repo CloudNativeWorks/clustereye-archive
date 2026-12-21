@@ -1,4 +1,4 @@
-# /etc/clustereye/nginx-security-headers.inc
+# /etc/nginx/clustereye/nginx-security-headers.inc
 # Managed by the ClusterEye standalone installer. Substituted: CE_HSTS_HEADER.
 #
 # nginx does not merge add_header across levels: a location that declares

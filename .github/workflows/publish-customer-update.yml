@@ -1,0 +1,159 @@
+name: Publish customer update
+
+# Adds a release to updates/releases.json (the history the customer update
+# package and feed are built from) and triggers the Pages deploy, which builds
+# and signs clustereye-api<API>-ui<UI>.ceupdate and writes updates/latest.json.
+#
+# Run "Update Standalone Artifacts (API + UI)" first: both versions must already
+# be mirrored under downloads/. The rollback floor is the oldest API release
+# that must still run on the schema this one leaves behind; the check below
+# proves it before the release is recorded.
+#
+# The run copies upgrade.sh, UPGRADE.md, lib/ and templates/ from
+# deploy/standalone to updates/scripts/ and commits them with the history. Every
+# deploy builds the package from there, so later changes in deploy/standalone do
+# not change a published package. Merge script changes before publishing.
+#
+# A fix of the scripts alone cannot be published for the same pair of versions:
+# the pair is refused as "already the newest release", because one file name must
+# not stand for two different packages. Publish it with a newer UI version.
+#
+# Requires repo secret ARCHIVE_SYNC_TOKEN (read access to clustereye-api
+# releases, used to fetch the API binaries for the floor check).
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_version:
+        description: 'API version of the release (e.g., 1.6.82)'
+        required: true
+        type: string
+      ui_version:
+        description: 'UI version of the release (e.g., 1.6.90)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Release notes shown to the customer; separate items with " | "'
+        required: true
+        type: string
+      rollback_floor_api:
+        description: 'Oldest API version that must still run on this release schema (e.g., 1.6.69)'
+        required: true
+        type: string
+
+# Share the archive-push concurrency group so simultaneous archive workflows
+# don't race on main.
+concurrency:
+  group: clustereye-archive-push
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+
+    steps:
+      # Inputs are untrusted text: they reach the shell only through env, quoted,
+      # and the versions are checked before they are used in a path or command.
+      - name: Validate inputs
+        env:
+          API_VERSION: ${{ inputs.api_version }}
+          UI_VERSION: ${{ inputs.ui_version }}
+          FLOOR_VERSION: ${{ inputs.rollback_floor_api }}
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          for pair in "api_version:${API_VERSION#v}" "ui_version:${UI_VERSION#v}" "rollback_floor_api:${FLOOR_VERSION#v}"; do
+            if ! [[ "${pair#*:}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::${pair%%:*} must look like 1.6.82 (a leading v is allowed)"
+              exit 1
+            fi
+          done
+          if [ -z "${NOTES//[[:space:]|]/}" ]; then
+            echo "::error::release_notes is empty"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Fast checks first (mirrored, newer than the newest release, floor not
+      # above the API), so a typo does not cost the long floor test. The same
+      # checks run again, for real, in "Add the release to the history".
+      - name: Check the release
+        env:
+          API_VERSION: ${{ inputs.api_version }}
+          UI_VERSION: ${{ inputs.ui_version }}
+          FLOOR_VERSION: ${{ inputs.rollback_floor_api }}
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          python3 tools/ce_update.py add-release --check-only \
+            --api "${API_VERSION#v}" --ui "${UI_VERSION#v}" \
+            --rollback-floor "${FLOOR_VERSION#v}" --notes="$NOTES"
+
+      - name: Prove the rollback floor
+        env:
+          GH_TOKEN: ${{ secrets.ARCHIVE_SYNC_TOKEN }}
+          API_VERSION: ${{ inputs.api_version }}
+          FLOOR_VERSION: ${{ inputs.rollback_floor_api }}
+        run: |
+          set -euo pipefail
+          bash scripts/test-rollback-floor.sh "${FLOOR_VERSION#v}" "${API_VERSION#v}"
+
+      - name: Add the release to the history
+        env:
+          API_VERSION: ${{ inputs.api_version }}
+          UI_VERSION: ${{ inputs.ui_version }}
+          FLOOR_VERSION: ${{ inputs.rollback_floor_api }}
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          python3 tools/ce_update.py add-release \
+            --api "${API_VERSION#v}" --ui "${UI_VERSION#v}" \
+            --rollback-floor "${FLOOR_VERSION#v}" --notes="$NOTES"
+
+      - name: Commit and push changes
+        env:
+          API_VERSION: ${{ inputs.api_version }}
+          UI_VERSION: ${{ inputs.ui_version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add -A updates/releases.json updates/scripts
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+
+          git commit -m "Publish customer update api=v${API_VERSION#v} ui=v${UI_VERSION#v}"
+
+          # Rebase before push — a concurrent workflow may have moved main
+          # (guards against non-fast-forward rejection).
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push origin main; then
+              echo "Push succeeded on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed (remote changed), retrying in 5s..."
+            sleep 5
+          done
+          echo "Push failed after 5 attempts"
+          exit 1
+
+      # A push made with GITHUB_TOKEN does not start deploy.yml; a dispatch
+      # does (same reason as in update-standalone-artifacts.yml). The deploy
+      # builds and signs the package.
+      - name: Deploy Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main; then
+            echo "::error::The release is recorded and pushed, but starting the deploy failed. Run the \"Deploy static content to Pages\" workflow by hand to publish the package."
+            exit 1
+          fi

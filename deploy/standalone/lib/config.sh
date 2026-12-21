@@ -17,7 +17,7 @@ config::_render_server_yml() {
     log::info "Existing server.yml found — writing fresh template to ${dest}.example"
     # Render example with current values for reference
     config::_load_secrets_env
-    render_template "$template" "${dest}.example" \
+    config::_render_as_clustereye "$template" "${dest}.example" \
       '$DB_HOST $DB_PORT $DB_USER $DB_PASSWORD $DB_NAME $DB_SSLMODE $INFLUXDB_URL $INFLUXDB_TOKEN $INFLUXDB_ORG $INFLUXDB_BUCKET $INFLUXDB_ENABLED $CLICKHOUSE_ADDR $CLICKHOUSE_DATABASE $CLICKHOUSE_USERNAME $CLICKHOUSE_PASSWORD $CLICKHOUSE_ENABLED'
     return 0
   fi
@@ -25,24 +25,28 @@ config::_render_server_yml() {
   # Load DB/InfluxDB values from secrets.env to render into server.yml
   config::_load_secrets_env
 
-  render_template "$template" "$dest" \
+  config::_render_as_clustereye "$template" "$dest" \
     '$DB_HOST $DB_PORT $DB_USER $DB_PASSWORD $DB_NAME $DB_SSLMODE $INFLUXDB_URL $INFLUXDB_TOKEN $INFLUXDB_ORG $INFLUXDB_BUCKET $INFLUXDB_ENABLED $CLICKHOUSE_ADDR $CLICKHOUSE_DATABASE $CLICKHOUSE_USERNAME $CLICKHOUSE_PASSWORD $CLICKHOUSE_ENABLED'
-  chown clustereye:clustereye "$dest"
-  chmod 0640 "$dest"
   log::info "Created: $dest"
 }
 
+# Like render_template, for a file in /etc/clustereye (see write_as_clustereye).
+config::_render_as_clustereye() {
+  local content
+  content=$(envsubst "$3" < "$1") || die "Could not render $2"
+  printf '%s\n' "$content" | write_as_clustereye "$2" 0640 || die "Could not write $2"
+}
+
 config::_load_secrets_env() {
-  # Source secrets.env to get DB/InfluxDB values for template rendering
-  if [[ -f /etc/clustereye/secrets.env ]]; then
-    set +u
-    # shellcheck source=/dev/null
-    source /etc/clustereye/secrets.env
-    set -u
-    export DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME DB_SSLMODE
-    export INFLUXDB_URL INFLUXDB_TOKEN INFLUXDB_ORG INFLUXDB_BUCKET INFLUXDB_ENABLED
-    export CLICKHOUSE_ADDR CLICKHOUSE_DATABASE CLICKHOUSE_USERNAME CLICKHOUSE_PASSWORD CLICKHOUSE_ENABLED
-  fi
+  # DB/InfluxDB/ClickHouse values from secrets.env, for template rendering
+  [[ -f "$SECRETS_FILE" ]] || return 0
+  local key value
+  for key in DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME DB_SSLMODE \
+             INFLUXDB_URL INFLUXDB_TOKEN INFLUXDB_ORG INFLUXDB_BUCKET INFLUXDB_ENABLED \
+             CLICKHOUSE_ADDR CLICKHOUSE_DATABASE CLICKHOUSE_USERNAME CLICKHOUSE_PASSWORD CLICKHOUSE_ENABLED; do
+    value=$(secrets::get "$key") || die "Cannot render the configuration without $SECRETS_FILE"
+    export "$key=$value"
+  done
 }
 
 config::_render_config_js() {

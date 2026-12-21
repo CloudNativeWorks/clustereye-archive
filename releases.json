@@ -103,10 +103,6 @@
             "desc": "External PG password"
           },
           {
-            "flag": "--postgres-dbname=<name>",
-            "desc": "Database name (default: clustereye)"
-          },
-          {
             "flag": "--postgres-sslmode=<mode>",
             "desc": "SSL mode (default: disable)"
           }

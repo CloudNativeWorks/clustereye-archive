@@ -18,20 +18,22 @@ readonly GITHUB_RAW_BASE="https://archive.clustereye.com/deploy/standalone"
 # ── Defaults ────────────────────────────────────────────────
 CE_API_VERSION=""
 CE_UI_VERSION=""
-CE_POSTGRES="local"
+CE_POSTGRES=""          # see postgresql::choose_mode
+CE_POSTGRES_OPTIONS="0"   # 1: one of --postgres-<something> was given
 CE_POSTGRES_HOST=""
 CE_POSTGRES_PORT="5432"
 CE_POSTGRES_USER="postgres"
 CE_POSTGRES_PASSWORD=""
-CE_POSTGRES_DBNAME="clustereye"
 CE_POSTGRES_SSLMODE="disable"
-CE_INFLUXDB="local"
+CE_INFLUXDB=""          # see influxdb::choose_mode
+CE_INFLUXDB_OPTIONS="0"   # 1: one of --influxdb-<setting> was given
 CE_INFLUXDB_URL=""
 CE_INFLUXDB_TOKEN=""
 CE_INFLUXDB_ORG="clustereye"
 CE_INFLUXDB_BUCKET="clustereye"
 CE_INFLUXDB_RESET="0"
-CE_CLICKHOUSE="local"
+CE_CLICKHOUSE=""        # see clickhouse::choose_mode
+CE_CLICKHOUSE_OPTIONS="0"   # 1: one of --clickhouse-<setting> was given
 CE_CLICKHOUSE_HOST=""
 CE_CLICKHOUSE_PORT="9000"
 CE_CLICKHOUSE_USER="clustereye"
@@ -61,16 +63,20 @@ Versions:
   --ui-version=<ver>               UI assets version (default: latest, read from the archive)
 
 PostgreSQL:
-  --postgres=local|external        PostgreSQL mode (default: local)
+  --postgres=local|external        PostgreSQL mode (default: local; on an installed
+                                   server that uses an external one: external)
   --postgres-host=<host>           External PG host
   --postgres-port=<port>           External PG port (default: 5432)
   --postgres-user=<user>           External PG user (default: postgres)
   --postgres-password=<pwd>        External PG password
-  --postgres-dbname=<name>         Database name (default: clustereye)
-  --postgres-sslmode=<mode>        SSL mode (default: disable)
+  --postgres-sslmode=<mode>        disable|require|verify-ca|verify-full (default: disable)
+                                   On an installed server, --postgres=external without any
+                                   of these keeps the settings in secrets.env
 
 InfluxDB:
-  --influxdb=local|external|none   InfluxDB mode (default: local)
+  --influxdb=local|external|none   InfluxDB mode (default: local; on an installed
+                                   server that uses an external one: external, and
+                                   without --influxdb-<setting> its settings stay)
   --influxdb-url=<url>             External InfluxDB URL
   --influxdb-token=<token>         External InfluxDB token
   --influxdb-org=<org>             InfluxDB org (default: clustereye)
@@ -79,7 +85,7 @@ InfluxDB:
                                    existing data aside and re-initialize (default: abort)
 
 ClickHouse (per-query metric store):
-  --clickhouse=local|external      ClickHouse mode (default: local)
+  --clickhouse=local|external      ClickHouse mode (default: as for InfluxDB)
   --clickhouse-host=<host>         External ClickHouse host
   --clickhouse-port=<port>         External ClickHouse native port (default: 9000)
   --clickhouse-user=<user>         External ClickHouse user (default: clustereye)
@@ -105,6 +111,9 @@ Other:
   -h, --help                       Show this help
   --version                        Show installer version
 
+Exit codes: 0 ClusterEye is installed and works, 1 it is not (the reason is printed).
+After 1, correct the cause and run the same command again.
+
 Examples:
   # Full local install
   $0 --postgres=local --influxdb=local
@@ -123,6 +132,13 @@ EOF
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --postgres-dbname=*) ;;
+      --postgres-*)       CE_POSTGRES_OPTIONS=1 ;;
+      --influxdb-reset)   ;;
+      --influxdb-*)       CE_INFLUXDB_OPTIONS=1 ;;
+      --clickhouse-*)     CE_CLICKHOUSE_OPTIONS=1 ;;
+    esac
+    case "$1" in
       --api-version=*)       CE_API_VERSION="${1#*=}" ;;
       --ui-version=*)        CE_UI_VERSION="${1#*=}" ;;
       --postgres=*)          CE_POSTGRES="${1#*=}" ;;
@@ -130,7 +146,11 @@ parse_args() {
       --postgres-port=*)     CE_POSTGRES_PORT="${1#*=}" ;;
       --postgres-user=*)     CE_POSTGRES_USER="${1#*=}" ;;
       --postgres-password=*) CE_POSTGRES_PASSWORD="${1#*=}" ;;
-      --postgres-dbname=*)   CE_POSTGRES_DBNAME="${1#*=}" ;;
+      --postgres-dbname=*)   # not in the help: there is nothing to choose
+        if [[ "${1#*=}" != clustereye ]]; then
+          echo "Error: the ClusterEye API always uses the database \"clustereye\", so --postgres-dbname cannot name another one. Leave the option out; on the PostgreSQL server, use the database \"clustereye\". Nothing was changed." >&2
+          exit 1
+        fi ;;
       --postgres-sslmode=*)  CE_POSTGRES_SSLMODE="${1#*=}" ;;
       --influxdb=*)          CE_INFLUXDB="${1#*=}" ;;
       --influxdb-url=*)      CE_INFLUXDB_URL="${1#*=}" ;;
@@ -172,7 +192,7 @@ bootstrap_if_needed() {
   local script_dir
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-  if [[ -d "${script_dir}/lib" ]]; then
+  if [[ -f "${script_dir}/lib/common.sh" ]]; then
     CE_SCRIPT_DIR="$script_dir"
     return 0
   fi
@@ -186,7 +206,7 @@ bootstrap_if_needed() {
   local lib_files=(
     common.sh preflight.sh user.sh dirs.sh download.sh secrets.sh
     postgresql.sh influxdb.sh clickhouse.sh config.sh tls.sh nginx.sh systemd.sh
-    firewall.sh journald.sh verify.sh
+    firewall.sh journald.sh verify.sh rollback.sh
   )
   local template_files=(
     nginx.conf nginx-http-block.conf nginx-locations.inc nginx-security-headers.inc
@@ -220,6 +240,26 @@ bootstrap_if_needed() {
   exec bash "$workdir/install.sh" "$@"
 }
 
+# Everything is in place, but ClusterEye does not work. Nothing is undone, and the
+# services keep running: systemd starts the API again and again, so it comes up
+# when the cause is gone. The versions are not recorded.
+install::incomplete() {
+  log::err "The installation is not complete: ${VERIFY_REASON}"
+  verify::show_log
+  log::err "To see what is wrong:"
+  log::err "  systemctl status clustereye-api nginx"
+  log::err "  journalctl -u clustereye-api -n 100"
+  log::err "  tail /var/log/nginx/error.log"
+  if [[ "$CE_POSTGRES" == local ]]; then
+    log::err "  PostgreSQL's own log, in /var/log/postgresql or /var/lib/pgsql/*/data/log"
+  fi
+  log::err "The services keep running, and the data and $SECRETS_FILE stay."
+  # With placeholders the same command would change nothing; the reason says more.
+  if postgresql::configured; then log::err "Correct the cause and run the same command again; it continues with them."; fi
+  flock -u "$ROLLBACK_LOCK_FD" || true   # see the end of main
+  exit 1
+}
+
 # ── Main ────────────────────────────────────────────────────
 main() {
   parse_args "$@"
@@ -228,7 +268,7 @@ main() {
   # Export all CE_ variables for lib modules
   export CE_API_VERSION CE_UI_VERSION
   export CE_POSTGRES CE_POSTGRES_HOST CE_POSTGRES_PORT CE_POSTGRES_USER
-  export CE_POSTGRES_PASSWORD CE_POSTGRES_DBNAME CE_POSTGRES_SSLMODE
+  export CE_POSTGRES_PASSWORD CE_POSTGRES_SSLMODE
   export CE_INFLUXDB CE_INFLUXDB_URL CE_INFLUXDB_TOKEN CE_INFLUXDB_ORG CE_INFLUXDB_BUCKET CE_INFLUXDB_RESET
   export CE_CLICKHOUSE CE_CLICKHOUSE_HOST CE_CLICKHOUSE_PORT CE_CLICKHOUSE_USER CE_CLICKHOUSE_PASSWORD CE_CLICKHOUSE_DATABASE
   export CE_TLS CE_TLS_CERT CE_TLS_KEY
@@ -253,12 +293,22 @@ main() {
   source "${CE_SCRIPT_DIR}/lib/firewall.sh"
   source "${CE_SCRIPT_DIR}/lib/journald.sh"
   source "${CE_SCRIPT_DIR}/lib/verify.sh"
+  source "${CE_SCRIPT_DIR}/lib/rollback.sh"
+
+  # Not while an upgrade runs: both replace the same files.
+  require_root
+  rollback::lock
+  postgresql::choose_mode
+  influxdb::choose_mode
+  clickhouse::choose_mode
 
   # No --api-version/--ui-version (or "latest"): read the newest published
   # versions from the archive before anything is changed on the host.
   download::resolve_versions || exit 1
   export CE_API_VERSION CE_UI_VERSION
   echo "Installing api ${CE_API_VERSION}, ui ${CE_UI_VERSION}"
+
+  progress::set() { :; }   # status.json is for upgrades
 
   echo ""
   echo "  ╔═══════════════════════════════════════════════╗"
@@ -278,6 +328,9 @@ main() {
 
   # ── Installation pipeline ──
   preflight::run
+  postgresql::check_external
+  influxdb::check_external
+  clickhouse::check_external
   user::ensure
   dirs::ensure
   download::fetch
@@ -292,9 +345,16 @@ main() {
   systemd::install
   firewall::open
   dirs::verify
-  verify::wait
+  if ! postgresql::configured || ! verify::wait; then install::incomplete; fi
+  # An upgrade that was cut off before: its previous version must not come back.
+  rm -f "${CE_UPGRADE_DIR}/in-progress"
+  # After installing over an earlier version.
+  nginx::remove_legacy_includes
+  tls::remove_legacy
   # Record what was installed; upgrade.sh reads it (the binary is never run for it).
   download::write_installed_versions "$CE_API_VERSION" "$CE_UI_VERSION"
+  # Also when a service started by a package's script inherited it.
+  flock -u "$ROLLBACK_LOCK_FD"
   verify::print_summary
 }
 

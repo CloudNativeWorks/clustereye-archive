@@ -91,6 +91,58 @@ jobs:
           gpg --armor --export release@clustereye.com > eye/eye-release-signing.asc
           echo "signed eye/index.json ($(sha256sum eye/index.json | cut -c1-16)…)"
 
+      # The customer update: clustereye-api<API>-ui<UI>.ceupdate and
+      # updates/latest.json, built from the newest entry of updates/releases.json
+      # and the mirrored downloads/, with manifest.json signed by the same
+      # release key. No continue-on-error: once a release is published, a
+      # missing or unsigned package must stop the deploy rather than ship a
+      # stale feed.
+      - name: Build and sign the customer update
+        env:
+          EYE_GPG_PRIVATE_KEY: ${{ secrets.EYE_GPG_PRIVATE_KEY }}
+          EYE_GPG_PASSPHRASE: ${{ secrets.EYE_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          # Date of the newest release. A missing or empty history means there is
+          # nothing to build.
+          REL_DATE=$(python3 -c '
+          import json
+          try:
+              h = json.load(open("updates/releases.json"))
+          except FileNotFoundError:
+              h = []
+          if h:
+              print(h[0]["date"])
+          ')
+          if [ -z "$REL_DATE" ]; then
+            echo "no customer release recorded: no customer update to build"
+            exit 0
+          fi
+          [[ "$REL_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::bad release date in updates/releases.json"; exit 1; }
+          if [ -z "${EYE_GPG_PRIVATE_KEY}" ]; then
+            echo "::error::EYE_GPG_PRIVATE_KEY is not set: the customer update cannot be signed"
+            exit 1
+          fi
+          export GNUPGHOME; GNUPGHOME=$(mktemp -d); chmod 700 "$GNUPGHOME"
+          # The whole checkout is uploaded. Neither the key nor the staging tree
+          # may be in it, whether this step passes or fails, nor updates/scripts/:
+          # nobody should take the scripts of the package from there unsigned.
+          trap 'rm -rf "$GNUPGHOME" updates/.stage updates/scripts' EXIT
+          python3 tools/ce_update.py build --out updates/
+          printf '%s' "$EYE_GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+          # The signature time is the release date, 00:00 UTC (EdDSA/RSA
+          # signatures are deterministic), so the same release gives a
+          # byte-identical package, and so the same sha256, on every deploy.
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$EYE_GPG_PASSPHRASE" \
+              --faked-system-time "${REL_DATE//-/}T000000!" \
+              --armor --detach-sign --output updates/.stage/manifest.json.asc updates/.stage/manifest.json
+          status=$(gpg --batch --status-fd 1 --verify updates/.stage/manifest.json.asc updates/.stage/manifest.json 2>/dev/null || true)
+          grep -qE '^\[GNUPG:\] VALIDSIG .* 447CFB9BD464F747866117157E12CCDFEDF9400F$' <<<"$status" \
+            || { echo "::error::EYE_GPG_PRIVATE_KEY is not the ClusterEye release key (447CFB9BD464F747866117157E12CCDFEDF9400F)"; exit 1; }
+          python3 tools/ce_update.py pack --out updates/
+          rm -rf updates/.stage
+          ls -l updates/
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
         
@@ -106,6 +158,14 @@ jobs:
             gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
             echo "deleted artifact $id"
           done
+
+      # Pages refuses a site over 1 GB. Warn early; never block the deploy.
+      - name: Check the site size
+        run: |
+          size_mb=$(du -sm --exclude=.git --exclude=.github . | cut -f1 || true)
+          if [ "${size_mb:-0}" -gt 950 ]; then
+            echo "::warning::The site to upload is ${size_mb} MB; the Pages limit is 1 GB. Prune old versions."
+          fi
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

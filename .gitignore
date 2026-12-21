@@ -8,3 +8,11 @@
 releases/
 # Made at deploy time from the release key (deploy.yml); never committed.
 eye/index.json.asc
+
+# Customer update package (tools/ce_update.py). Built and signed at deploy time
+# from updates/releases.json and the mirrored downloads/; never committed. The
+# Pages upload tars the whole directory (excluding only .git and .github) and
+# does not read .gitignore, so these still ship from the deploy workspace.
+updates/.stage/
+updates/latest.json
+updates/*.ceupdate
