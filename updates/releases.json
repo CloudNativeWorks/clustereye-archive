@@ -1,1 +1,15 @@
-[]
+[
+  {
+    "api_version": "1.6.84",
+    "ui_version": "1.6.93",
+    "date": "2026-12-21",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "Upgrade ClusterEye from Settings > System Status, also when the server has no internet access",
+      "Signed update packages, with a database backup before every upgrade",
+      "The previous version comes back automatically if an upgrade fails",
+      "User Access List for PostgreSQL, SQL Server and MongoDB",
+      "Download tables as Excel or CSV"
+    ]
+  }
+]

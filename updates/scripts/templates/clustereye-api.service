@@ -1,0 +1,48 @@
+[Unit]
+Description=ClusterEye Monitoring Platform API
+Documentation=https://github.com/CloudNativeWorks/clustereye-api
+After=network-online.target postgresql.service influxdb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=clustereye
+Group=clustereye
+EnvironmentFile=/etc/clustereye/secrets.env
+ExecStart=/usr/local/bin/clustereye-api
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+WorkingDirectory=/var/lib/clustereye
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/clustereye /var/log/clustereye /etc/clustereye
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=clustereye-api
+# Older API versions log about 5,200 lines at a start; with journald's limit for
+# all services the reason why the API does not start can be among what is dropped.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=20000
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
