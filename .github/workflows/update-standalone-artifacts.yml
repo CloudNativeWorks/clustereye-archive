@@ -20,7 +20,7 @@ on:
         type: string
 
 # Share the archive-push concurrency group so simultaneous archive workflows
-# don't race on main (mirrors update-agent-binaries.yml).
+# don't race on main (mirrors update-agent.yml).
 concurrency:
   group: clustereye-archive-push
   cancel-in-progress: false

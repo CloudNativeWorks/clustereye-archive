@@ -101,6 +101,13 @@ jobs:
           echo "latest/ now contains:"
           ls -la "$DEST"
 
+          # The download page and clustereye.com link to this fixed path. Serve
+          # the release's own signed exe there, never a separate build.
+          WIN_DEST="downloads/agent/windows"
+          mkdir -p "$WIN_DEST"
+          cp -f "$SRC/clustereye-agent.exe" "$WIN_DEST/clustereye-agent.exe"
+          (cd "$WIN_DEST" && sha256sum clustereye-agent.exe > clustereye-agent.exe.sha256)
+
       - name: Update auto-update packages
         run: |
           VERSION="${{ inputs.version }}"

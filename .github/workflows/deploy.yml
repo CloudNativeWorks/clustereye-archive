@@ -14,7 +14,6 @@ on:
     workflows:
       - "Update Standalone Artifacts (API + UI)"
       - "Update Agent Release"
-      - "Update Agent Binaries"
       # Bu satır eksikti: Update Install Script de GITHUB_TOKEN ile commit
       # ediyor, yani `push` tetiklenmiyordu ve downloads/agent/latest/install.sh
       # ancak alakasız bir sonraki workflow'la yayına çıkıyordu.
