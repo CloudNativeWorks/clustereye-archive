@@ -1,5 +1,18 @@
 [
   {
+    "api_version": "1.6.88",
+    "ui_version": "1.6.96",
+    "date": "2026-12-30",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "Security release, recommended for everyone, above all with group access control",
+      "Viewers and auditors with group access control on see only the servers of their groups on every page, in every total and in every report",
+      "Replication passwords are no longer readable in job details and logs. Change the replication password if you ever started a failover, a conversion to a replica or a replica rebuild from ClusterEye, and delete old API logs",
+      "Only admins see the full licence key",
+      "Audit events of SQL Server collected since February 2026 were not stored; they are stored again from this release on"
+    ]
+  },
+  {
     "api_version": "1.6.87",
     "ui_version": "1.6.96",
     "date": "2026-12-29",
