@@ -1,5 +1,18 @@
 [
   {
+    "api_version": "1.6.89",
+    "ui_version": "1.6.97",
+    "date": "2026-12-31",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "If you sign in with LDAP: administrators must be direct members of the admin group in Settings, LDAP. Others lose the role Admin at their next sign-in. Check this, and keep one local administrator, before you update",
+      "If ClusterEye removes unused PostgreSQL indexes by itself: earlier versions could remove an index that is in use. It now needs proof and agent 2.1.39. The release notes contain a query that lists the removed indexes",
+      "The AI Database Assistant reads PostgreSQL, SQL Server and MongoDB live, and creates an index now or at a chosen time after your approval. Off until an administrator turns it on. Needs agent 2.1.39",
+      "The daily briefing says when something could not be read",
+      "After sign-out nothing of the previous user stays in the browser. SQL drafts are cleared once"
+    ]
+  },
+  {
     "api_version": "1.6.88",
     "ui_version": "1.6.96",
     "date": "2026-12-30",
