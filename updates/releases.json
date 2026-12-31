@@ -1,5 +1,19 @@
 [
   {
+    "api_version": "1.6.90",
+    "ui_version": "1.6.98",
+    "date": "2026-12-31",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "If you update from API 1.6.88 or earlier, first read \"Before the update\" in the release notes of API 1.6.89.",
+      "Do not update while the PostgreSQL auto-tuner is running: wait until it has finished, or stop it.",
+      "New in the AI Database Assistant, each step only after your approval: update the statistics of a table (PostgreSQL, SQL Server), force a SQL Server query plan, change a PostgreSQL setting. Forced plans and settings can be undone.",
+      "These actions are off until an administrator turns on \"Assistant can apply tuning changes\" in Settings, AI Provider. They need agent 2.1.40.",
+      "The Tuning page of PostgreSQL now says for each setting whether it was applied, refused or not confirmed.",
+      "The audit trail records the true result of every tuning change, with the user and the server."
+    ]
+  },
+  {
     "api_version": "1.6.89",
     "ui_version": "1.6.97",
     "date": "2026-12-31",
