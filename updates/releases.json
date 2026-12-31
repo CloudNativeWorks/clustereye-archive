@@ -1,5 +1,20 @@
 [
   {
+    "api_version": "1.6.92",
+    "ui_version": "1.6.99",
+    "date": "2026-12-31",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "If you update from API 1.6.88 or earlier, first read \"Before the update\" in the release notes of API 1.6.89.",
+      "Do not update while the PostgreSQL auto-tuner is running: wait until it has finished, or stop it.",
+      "The action cards of the AI Database Assistant have a new look: SQL commands are coloured and easier to read, and each card shows its state clearly.",
+      "AI Query Assist recognises SQL texts that were cut when they were collected, and no longer calls complete queries incomplete.",
+      "AI Query Assist keeps good index advice for tables in other databases and for partitioned tables.",
+      "AI Query Assist now sends up to 12,000 characters of a query to the AI provider (before: 2,000). The text can contain literal values. Keep this in mind if you use an external provider.",
+      "You do not need a new agent for this update."
+    ]
+  },
+  {
     "api_version": "1.6.90",
     "ui_version": "1.6.98",
     "date": "2026-12-31",
