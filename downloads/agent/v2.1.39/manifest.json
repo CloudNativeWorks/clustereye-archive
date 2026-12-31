@@ -1,0 +1,20 @@
+{
+  "version": "2.1.39",
+  "channel": "stable",
+  "packages": [
+    {
+      "platform": "windows",
+      "arch": "amd64",
+      "url": "https://archive.clustereye.com/agents/windows/mssql/stable/ClusterEyeAgent-2.1.39-win-x64.zip",
+      "sha256": "2494591ab85c53707e4c37bf235ab2402140aed00177ad66a8d88a13d9861a97",
+      "filename": "ClusterEyeAgent-2.1.39-win-x64.zip"
+    },
+    {
+      "platform": "linux",
+      "arch": "amd64",
+      "url": "https://archive.clustereye.com/agents/linux/stable/ClusterEyeAgent-2.1.39-linux-amd64.tar.gz",
+      "sha256": "6c02eb1fada5ef957c7873dfbb285975658d9195592fcb709b6ec1931af4be1d",
+      "filename": "ClusterEyeAgent-2.1.39-linux-amd64.tar.gz"
+    }
+  ]
+}
