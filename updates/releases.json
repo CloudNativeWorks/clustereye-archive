@@ -1,5 +1,19 @@
 [
   {
+    "api_version": "1.6.93",
+    "ui_version": "1.7.0",
+    "date": "2026-12-31",
+    "rollback_floor_api": "1.6.69",
+    "notes": [
+      "Security: a prepared link can no longer make a signed-in user's browser send requests to other ClusterEye addresses",
+      "MySQL Performance Analyzer lists its clusters and nodes again",
+      "Links that name only a server open that server on every analyzer page",
+      "The daily briefing no longer calls an incident open that was resolved since",
+      "Light theme: scrollbars are light, disabled buttons on the SQL Server page can be read",
+      "No database change"
+    ]
+  },
+  {
     "api_version": "1.6.92",
     "ui_version": "1.6.99",
     "date": "2026-12-31",
